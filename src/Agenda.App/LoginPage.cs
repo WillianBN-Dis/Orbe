@@ -5,7 +5,11 @@ using static Agenda.App.OrbeUi;
 namespace Agenda.App;
 internal static class CloudSessionStore
 {
+ #if ORBE_TEST
+ public const string TokenKey="orbe-test-cloud-token",UrlKey="orbe-test-cloud-url";
+#else
  public const string TokenKey="orbe-cloud-token",UrlKey="orbe-cloud-url";
+#endif
  public static void Show(Page page,Page next){var window=page.Window??Application.Current!.Windows[0];window.Page=App.Navigation(next);}
  public static async Task End(Page page,CloudApi api)
  {
@@ -42,7 +46,7 @@ public sealed partial class LoginPage:ContentPage
    Text("Quer reservar um horário?",14,Ink,true),Button("Entrar como cliente",()=>Portal("/")),Button("Criar conta profissional",()=>Portal("/cadastro-profissional"),quiet:true),Button("Esqueci minha senha",()=>Portal("/recuperar-senha"),quiet:true),
    Text("Seu acesso é pessoal. A disponibilidade de cada profissional é compartilhada com o site em tempo real.",11,Dim));
   loginCard=Card(panel,28);loginCard.MaximumWidthRequest=540;loginCard.HorizontalOptions=LayoutOptions.Fill;loginCard.VerticalOptions=LayoutOptions.Center;
-#if ANDROID || WINDOWS
+#if (ANDROID || WINDOWS) && !ORBE_TEST
   panel.Children.Insert(panel.Children.Count-1,Button("Atualizar aplicativo",async()=>await Navigation.PushAsync(new UpdatePage(),false),quiet:true));
 #endif
   foreach(var button in panel.Children.OfType<Button>()){button.HorizontalOptions=LayoutOptions.Fill;button.MaximumWidthRequest=double.PositiveInfinity;}
@@ -82,7 +86,7 @@ public sealed partial class LoginPage:ContentPage
 #endif
   if(!Environment.GetCommandLineArgs().Contains("--startup-check"))await Attempt(true);}
  private async Task Portal(string path)
- {try{if(!await Launcher.Default.OpenAsync(new Uri(CloudRouting.PortalUrl+path)))message.Text="Não foi possível abrir o navegador.";}catch(ArgumentException e){message.Text=e.Message;}catch(Exception){message.Text="Não foi possível abrir o navegador. Tente novamente.";}}
+ {try{if(!await Launcher.Default.OpenAsync(new Uri(AppEnvironment.PortalUrl+path)))message.Text="Não foi possível abrir o navegador.";}catch(ArgumentException e){message.Text=e.Message;}catch(Exception){message.Text="Não foi possível abrir o navegador. Tente novamente.";}}
  private async Task Attempt(bool restore)
  {
   if(busy)return;busy=true;spinner.IsVisible=spinner.IsRunning=true;CloudApi? api=null;
@@ -90,7 +94,7 @@ public sealed partial class LoginPage:ContentPage
   {
    var token=restore?await SecureStorage.Default.GetAsync(CloudSessionStore.TokenKey):null;if(restore&&string.IsNullOrEmpty(token))return;
    if(!restore&&(string.IsNullOrWhiteSpace(user.Text)||string.IsNullOrEmpty(password.Text))){message.Text="Informe seu usuário e sua senha.";return;}
-   var connection=await CloudRouting.Discover();
+   var connection=await AppEnvironment.Discover();
    if(restore&&Preferences.Default.Get(CloudSessionStore.UrlKey,CloudApi.DefaultUrl)!=connection.ApiUrl){SecureStorage.Default.Remove(CloudSessionStore.TokenKey);message.Text="A conexão do Orbe foi atualizada pelo administrador. Entre novamente.";return;}
    api=new(connection.ApiUrl);CloudProfile profile;
    if(restore){api.AccessToken=token;profile=await api.Me();}

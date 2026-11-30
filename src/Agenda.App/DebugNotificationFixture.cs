@@ -1,6 +1,7 @@
 #if DEBUG
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using Agenda.Core;
 namespace Agenda.App;
 internal sealed class DebugNotificationFixture:HttpMessageHandler
@@ -11,13 +12,36 @@ internal sealed class DebugNotificationFixture:HttpMessageHandler
  new(Guid.NewGuid(),"qa-no-phone","Booking",DateTimeOffset.UtcNow.AddDays(3),DateTimeOffset.UtcNow,null,"Flexível sem telefone","Profissional QA",PriceAdvice:true,StartingPriceCents:8000,ProfessionalName:"Profissional QA"),
  new(Guid.NewGuid(),"qa-fixed","Booking",DateTimeOffset.UtcNow.AddDays(4),DateTimeOffset.UtcNow,null,"Preço fixo","Profissional QA")
  ]:[new(Guid.NewGuid(),"qa-1","Booking",DateTimeOffset.UtcNow.AddDays(2),DateTimeOffset.UtcNow,null,"Atendimento de teste","Cliente sintética"),new(Guid.NewGuid(),"qa-2","Hour",DateTimeOffset.UtcNow.AddHours(1),DateTimeOffset.UtcNow,null,"Serviço de teste","Cliente sintética")];
- protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)
+ protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)
  {
+  if(request.RequestUri!.PathAndQuery=="/api/v1/team/services?employeeId=calendar-service-qa")
+   return new HttpResponseMessage(HttpStatusCode.OK){Content=JsonContent.Create(new[]{
+    new{id="service-qa",name="Serviço sintético do catálogo",durationMinutes=75,priceCents=4550,priceFrom=false,enabled=true},
+    new{id="disabled-qa",name="Serviço desativado",durationMinutes=30,priceCents=2500,priceFrom=false,enabled=false}
+   })};
+  var path=request.RequestUri.AbsolutePath;
+  if(path=="/api/v1/team/appointments"&&request.Method==HttpMethod.Post)
+  {
+   using var body=JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
+   var input=body.RootElement;
+   var serviceId=input.GetProperty("serviceId").GetString();
+   var title=input.GetProperty("title").GetString();
+   var correctService=title switch
+   {
+    "Serviço sintético do catálogo"=>serviceId=="service-qa"&&input.GetProperty("expectedCents").GetInt64()==4550,
+    "Serviço avulso sintético"=>serviceId is null,
+    _=>false
+   };
+   var valid=input.GetProperty("employeeId").GetString()=="calendar-service-qa"&&input.GetProperty("priceFrom").GetBoolean()&&correctService;
+   return new HttpResponseMessage(valid?HttpStatusCode.OK:HttpStatusCode.BadRequest){Content=JsonContent.Create(new{message=valid?"Salvo":"Confira o serviço e o recebimento manual."})};
+  }
+  if(request.Method==HttpMethod.Get&&(path is "/api/v1/team/appointments" or "/api/v1/team/entries" or "/api/v1/team/birthdays"))
+   return new HttpResponseMessage(HttpStatusCode.OK){Content=JsonContent.Create(Array.Empty<object>())};
   var parts=request.RequestUri!.AbsolutePath.Split('/');if(parts.Length>4&&Guid.TryParse(parts[4],out var id)){
    var index=rows.FindIndex(x=>x.Id==id);if(index>=0){if(request.Method==HttpMethod.Delete)rows.RemoveAt(index);else rows[index]=rows[index] with{ReadAt=DateTimeOffset.UtcNow};}
-   return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NoContent));
+   return new HttpResponseMessage(HttpStatusCode.NoContent);
   }
-  return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){Content=JsonContent.Create(new CloudInbox(rows.ToArray(),rows.Count(x=>x.ReadAt is null),rows.Count))});
+  return new HttpResponseMessage(HttpStatusCode.OK){Content=JsonContent.Create(new CloudInbox(rows.ToArray(),rows.Count(x=>x.ReadAt is null),rows.Count))};
  }
 }
 public sealed partial class DashboardPage

@@ -5,15 +5,42 @@ namespace Agenda.App;
 
 public sealed partial class DashboardPage
 {
+    private sealed record AppointmentService(string Id,string Name,int DurationMinutes,long PriceCents,bool Enabled);
+
+    private Page AppointmentCatalog(string employeeId,Func<AppointmentService?,Task> select)
+    {
+        var page=new CloudFormPage(client,"Serviço do atendimento");
+        async Task Choose(AppointmentService? service)
+        {
+            await page.Navigation.PopAsync(false);
+            await select(service);
+        }
+        page.SetActions("Digitar serviço avulso",()=>Choose(null));
+        page.Load=async()=>{
+            var services=await client.Get<AppointmentService[]>("team/services?employeeId="+Uri.EscapeDataString(employeeId));
+            page.Fields.Children.Clear();
+            foreach(var service in services.Where(item=>item.Enabled))
+            {
+                page.Fields.Add(Card(Stack(8,Text(service.Name,17,Ink,true),
+                    Text(ServiceDuration.Format(service.DurationMinutes)+" · "+Finance.Currency(service.PriceCents),13,Muted),
+                    Button("Selecionar",()=>page.Run(()=>Choose(service)),primary:true)),16));
+            }
+            if(page.Fields.Children.Count==0)page.Fields.Add(Text("Nenhum serviço ativo neste catálogo.",14,Muted));
+        };
+        return page;
+    }
+
     private Task OpenAppointment(Stored<Appointment>? original=null,CloudAgendaRepository? reviewRepository=null,DateTime? suggestedStart=null,CloudAgendaRepository? bookingRepository=null)
     {
         var destination=reviewRepository??bookingRepository??repository;
-        if(destination is null||destination.EmployeeId is null)return NeedConnection();
-        if(original is null&&people.Any(x=>x.Id==destination.EmployeeId&&!x.Enabled))return DisplayAlertAsync("Profissional inativo","Você pode consultar e ajustar o histórico. Reative o profissional antes de criar novos atendimentos.","Entendi");
+        if(destination?.EmployeeId is not {} employeeId)return NeedConnection();
+        if(original is null&&people.Any(x=>x.Id==employeeId&&!x.Enabled))return DisplayAlertAsync("Profissional inativo","Você pode consultar e ajustar o histórico. Reative o profissional antes de criar novos atendimentos.","Entendi");
         var a=original?.Value;var eventId=a?.Id??Guid.NewGuid().ToString("N");
         var title=Input("Ex.: Atendimento individual",a?.Title);var person=Input("Nome da pessoa ou cliente",a?.Client);
+        var phone=Input("Telefone da cliente",a?.ManualClientPhone);phone.Keyboard=Keyboard.Telephone;phone.MaxLength=40;
+        var phoneField=Field("Telefone · opcional",phone,"Fica salvo neste agendamento.");
         var notes=new Editor{Text=a?.Notes,Placeholder="Algum detalhe importante para este compromisso?",AutoSize=EditorAutoSizeOption.TextChanges,MinimumHeightRequest=90,TextColor=Ink,PlaceholderColor=Dim,FontSize=14};
-        var flexible=new CheckBox{IsChecked=a?.PriceFrom??false,Color=Violet};
+        var priceFrom=a?.PriceFrom??true;
         var kind=new Picker{Title="Escolha o tipo",ItemsSource=Enum.GetNames<EventKind>(),SelectedIndex=(int)(a?.Kind??EventKind.Atendimento)};
         kind.IsEnabled=original is null;
         var initial=a?.Start??suggestedStart??Selected.ToDateTime(new(9,0));
@@ -22,21 +49,143 @@ public sealed partial class DashboardPage
         var until=new DatePicker{Date=a?.End??initial.AddHours(1),Format="dd/MM/yyyy"};
         var untilTime=new TimePicker{Time=(a?.End??initial.AddHours(1)).TimeOfDay,Format="HH:mm"};
         var amount=Input("0,00",((a?.ExpectedCents??0)/100m).ToString("F2",Finance.Brazilian));amount.Keyboard=Keyboard.Numeric;
+        var hasLinkedClient=original is {Snapshot.Valores.Length:>2}&&
+            (original.Snapshot.Valores[1].ValueKind==System.Text.Json.JsonValueKind.String||
+             original.Snapshot.Valores[2].ValueKind==System.Text.Json.JsonValueKind.String);
         if(original is {Snapshot.Valores.Length:>1}&&original.Snapshot.Valores[1].ValueKind==System.Text.Json.JsonValueKind.String)person.IsReadOnly=true;
-        void UpdateKind(){var service=kind.SelectedIndex==(int)EventKind.Atendimento;amount.IsEnabled=service;person.IsEnabled=service;flexible.IsEnabled=service;}
-        kind.SelectedIndexChanged+=(_,_)=>UpdateKind();UpdateKind();
-        var fields=new View[]{Field("Título do agendamento",title),Columns(!compact,Field("Tipo de evento",kind),Field("Pessoa ou cliente · opcional",person)),Rule(),
+        void UpdateKind(){var service=kind.SelectedIndex==(int)EventKind.Atendimento;amount.IsEnabled=service;person.IsEnabled=service;}
+        ClientCardDetails? selectedCard=null;
+        AppointmentService? selectedService=null;
+        string? manualName=person.Text;
+        var fixedStart=original is not null||suggestedStart is not null;
+        var customEnd=false;
+        var updatingPeriod=false;
+        var selectedInfo=Text("",13,Muted);
+        var clientSelection=Stack(8,selectedInfo);
+        var suggestionInfo=Text("",13,Muted);
+        var useManualClient=Button("Digitar dados da cliente",()=>{
+            selectedCard=null;person.Text=manualName;person.IsReadOnly=false;selectedInfo.Text="";
+            clientSelection.IsVisible=false;phoneField.IsVisible=true;
+            return Task.CompletedTask;
+        },quiet:true);
+        clientSelection.Add(useManualClient);
+        var selectCard=Button("Selecionar ficha da cliente",async()=>await Navigation.PushAsync(
+            ClientPages.List(client,destination.EmployeeId,card=>{
+                if(selectedCard is null)manualName=person.Text;
+                selectedCard=card;person.Text=card.Name;person.IsReadOnly=true;
+                selectedInfo.Text=string.Join("\n",new[]{card.Phone,card.Observations}.Where(x=>!string.IsNullOrWhiteSpace(x)));
+                clientSelection.IsVisible=true;phoneField.IsVisible=false;
+            }),false),quiet:true);
+        async Task ApplyService(AppointmentService? service,EditorPage editor)
+        {
+            selectedService=service;
+            suggestionInfo.Text="";
+            if(service is null)return;
+            title.Text=service.Name;amount.Text=(service.PriceCents/100m).ToString("F2",Finance.Brazilian);
+            customEnd=false;
+            SetServiceEnd();
+            if(fixedStart)return;
+            var day=DateOnly.FromDateTime(from.Date??initial);
+            (DateTime Start,DateTime End)? slot;
+            try{slot=await destination.SuggestAppointment(day,service.DurationMinutes);}
+            catch(CloudException)
+            {
+                if(CanApplySuggestion())suggestionInfo.Text="Você pode preencher o horário manualmente.";
+                return;
+            }
+            if(!CanApplySuggestion())return;
+            if(slot is not {} proposed){suggestionInfo.Text="Sem horário sugerido. Preencha o período do atendimento.";return;}
+            updatingPeriod=true;
+            from.Date=proposed.Start.Date;fromTime.Time=proposed.Start.TimeOfDay;
+            until.Date=proposed.End.Date;untilTime.Time=proposed.End.TimeOfDay;
+            updatingPeriod=false;
+            suggestionInfo.Text="Horário sugerido pela agenda. Você pode editar.";
+
+            bool CanApplySuggestion()=>selectedService==service&&!fixedStart&&!customEnd&&
+                kind.SelectedIndex==(int)EventKind.Atendimento&&DateOnly.FromDateTime(from.Date??initial)==day&&
+                ReferenceEquals(editor.Navigation.NavigationStack.LastOrDefault(),editor);
+        }
+        var selectService=Button("Selecionar serviço do catálogo",()=>{
+            if(Navigation.NavigationStack.LastOrDefault() is not EditorPage editor)return Task.CompletedTask;
+            return editor.Navigation.PushAsync(AppointmentCatalog(employeeId,service=>ApplyService(service,editor)),false);
+        },quiet:true);
+        void SetServiceEnd()
+        {
+            if(selectedService is null||customEnd||updatingPeriod||kind.SelectedIndex!=(int)EventKind.Atendimento)return;
+            var finish=(from.Date??initial).Date+(fromTime.Time??TimeSpan.Zero)+TimeSpan.FromMinutes(selectedService.DurationMinutes);
+            updatingPeriod=true;
+            until.Date=finish.Date;untilTime.Time=finish.TimeOfDay;
+            updatingPeriod=false;
+        }
+        void StartChanged()
+        {
+            if(updatingPeriod)return;
+            fixedStart=true;suggestionInfo.Text="";
+            SetServiceEnd();
+        }
+        void SetAppointmentControls()
+        {
+            UpdateKind();
+            var isAppointment=kind.SelectedIndex==(int)EventKind.Atendimento;
+            selectCard.IsVisible=selectService.IsVisible=original is null&&isAppointment;
+            clientSelection.IsVisible=selectCard.IsVisible&&selectedCard is not null;
+            suggestionInfo.IsVisible=selectService.IsVisible;
+            phoneField.IsVisible=isAppointment&&!hasLinkedClient&&selectedCard is null;
+        }
+        from.DateSelected+=(_,_)=>StartChanged();
+        fromTime.PropertyChanged+=(_,eventArgs)=>{if(eventArgs.PropertyName==nameof(TimePicker.Time))StartChanged();};
+        until.DateSelected+=(_,_)=>{if(!updatingPeriod)customEnd=true;};
+        untilTime.PropertyChanged+=(_,eventArgs)=>{if(!updatingPeriod&&eventArgs.PropertyName==nameof(TimePicker.Time))customEnd=true;};
+        kind.SelectedIndexChanged+=(_,_)=>SetAppointmentControls();
+        SetAppointmentControls();
+        var transfer=Button("Transferir para outro profissional",async()=>{
+            if(original is null)return;
+            var available=people.Where(x=>x.Enabled&&x.Id!=destination.EmployeeId).ToArray();
+            if(available.Length==0){await DisplayAlertAsync("Transferir atendimento","Nenhum outro profissional ativo nesta empresa.","OK");return;}
+            var labels=available.Select((x,index)=>$"{index+1}. {x.DisplayName}").ToArray();
+            var chosen=await DisplayActionSheetAsync("Transferir no mesmo horário","Voltar",null,labels);
+            var index=Array.IndexOf(labels,chosen);
+            if(index<0||!await DisplayAlertAsync("Transferir atendimento?",available[index].DisplayName,"Transferir","Voltar"))return;
+            try
+            {
+                await client.Post<System.Text.Json.JsonElement>("team/appointments/"+Uri.EscapeDataString(eventId)+"/transfer",
+                    new{version=original.Snapshot.Valores[0].GetGuid(),employeeId=available[index].Id});
+                await DisplayAlertAsync("Atendimento transferido","Confira o profissional de destino na agenda.","OK");
+                skipNextAppearance=true;
+                await Navigation.PopAsync(false);
+                await Refresh();
+            }
+            catch(Exception error){await DisplayAlertAsync("Transferir atendimento",error.Message,"OK");}
+        },quiet:true);
+        transfer.IsVisible=profile.Owner&&a is {Kind:EventKind.Atendimento}&&a.Start>client.Local(DateTimeOffset.UtcNow);
+        var reschedule=Button("Remarcar para o início preenchido",async()=>{
+            if(original is null||!await DisplayAlertAsync("Remarcar atendimento?","A duração será preservada e a cliente receberá um aviso.","Remarcar","Voltar"))return;
+            try
+            {
+                var start=client.Instant((from.Date??initial).Date+(fromTime.Time??TimeSpan.Zero));
+                await client.Post<System.Text.Json.JsonElement>("team/appointments/"+Uri.EscapeDataString(eventId)+"/reschedule",
+                    new{version=original.Snapshot.Valores[0].GetGuid(),start});
+                skipNextAppearance=true;
+                await Navigation.PopAsync(false);
+                await Refresh();
+            }
+            catch(Exception error){await DisplayAlertAsync("Remarcar atendimento",error.Message,"OK");}
+        },quiet:true);
+        reschedule.IsVisible=transfer.IsVisible;
+        var fields=new View[]{Field("Título do agendamento",title),selectService,Columns(!compact,Field("Tipo de evento",kind),Field("Pessoa ou cliente · opcional",person)),selectCard,clientSelection,phoneField,transfer,Rule(),
             Text("Quando acontece?",18,Ink,true),Columns(!compact,Field("Data de início",from),Field("Horário de início",fromTime)),
-            Columns(!compact,Field("Data de término",until),Field("Horário de término",untilTime)),Rule(),
-            Field("Valor previsto · R$",amount,"O valor fixo será recebido automaticamente após o término. Para valor flexível, marque A partir de."),CheckLine(flexible,"A partir de · informar valor recebido após o atendimento"),Field("Observações · opcional",notes)};
+            Columns(!compact,Field("Data de término",until),Field("Horário de término",untilTime)),suggestionInfo,reschedule,Rule(),
+            Field("Valor previsto · R$",amount,priceFrom?"Informe o valor recebido após o atendimento.":"O valor fixo será lançado automaticamente após o término."),Field("Observações · opcional",notes)};
         return OpenForm(reviewRepository is not null?"Remarcar ocorrência":a is null?"Novo agendamento":"Editar agendamento","Reserve um momento na sua rotina.","calendar",fields,async()=>
         {
-            var value=new Appointment(eventId,title.Text??"",(EventKind)kind.SelectedIndex,(from.Date??DateTime.Today).Date+(fromTime.Time??TimeSpan.Zero),
-                (until.Date??DateTime.Today).Date+(untilTime.Time??TimeSpan.Zero),person.Text,notes.Text,Finance.ParseCents(amount.Text??"0"),flexible.IsChecked);value.Validate();
-            if(reviewRepository is null&&appointments.Any(x=>x.Value.Id!=value.Id&&x.Value.Start<value.End&&x.Value.End>value.Start)){
+            var eventKind=(EventKind)kind.SelectedIndex;
+            var value=new Appointment(eventId,title.Text??"",eventKind,(from.Date??DateTime.Today).Date+(fromTime.Time??TimeSpan.Zero),
+                (until.Date??DateTime.Today).Date+(untilTime.Time??TimeSpan.Zero),person.Text,notes.Text,Finance.ParseCents(amount.Text??"0"),eventKind==EventKind.Atendimento&&priceFrom)
+                {ManualClientPhone=phoneField.IsVisible?phone.Text:null};value.Validate();
+            if(ReferenceEquals(destination,repository)&&reviewRepository is null&&appointments.Any(x=>x.Value.Id!=value.Id&&x.Value.Start<value.End&&x.Value.End>value.Start)){
                 await DisplayAlertAsync("Já existe um evento neste horário","Escolha outro período ou ajuste o evento existente antes de salvar.","Entendi");return false;
             }
-            await destination.Save(value,original?.Snapshot);return true;
+            await destination.Save(value,original?.Snapshot,selectedCard?.Id,selectedService?.Id);return true;
         });
     }
     private Task OpenEntry(Appointment? appointment=null)

@@ -81,8 +81,8 @@ public sealed class AuthService(OrbeDb db,UserManager<AppUser> users,IEmailDeliv
  private async Task<string[]> ProfileRoles(AppUser user)
  {
   var roles=await users.GetRolesAsync(user);
-  var member=await db.Employees.SingleOrDefaultAsync(x=>x.UserId==user.Id&&x.Enabled);
-  if(db.BusinessId!=1)roles=roles.Where(r=>r==Roles.Client).ToList();
+  var member=await db.Employees.SingleOrDefaultAsync(x=>x.UserId==user.Id&&(x.Enabled||x.Administrator));
+  if(db.BusinessId!=1)roles=roles.Where(r=>r is Roles.Client or Roles.Owner).ToList();
   if(member is not null)roles.Add(member.Administrator?Roles.Owner:Roles.Staff);
   else if(await db.Employees.IgnoreQueryFilters().AnyAsync(x=>x.UserId==user.Id&&x.Enabled))roles.Add(Roles.Staff);
   return roles.Distinct().ToArray();
@@ -107,7 +107,7 @@ public sealed class AuthService(OrbeDb db,UserManager<AppUser> users,IEmailDeliv
    _=>"Não foi possível salvar o acesso. Confira os dados e tente novamente."
   }).Distinct()));
  }
- private string Link(string path,string userId,string token,string? newEmail=null)
+ internal string Link(string path,string userId,string token,string? newEmail=null)
  {
   var root=(config["Email:PublicUrl"]??config["PublicUrl"])?.TrimEnd('/');
   if(!Uri.TryCreate(root,UriKind.Absolute,out var uri)||uri.Scheme!="https"&&uri.Host!="localhost"&&uri.Host!="127.0.0.1")throw new ApiError(503,"Endereço público do Orbe não configurado.");

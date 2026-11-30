@@ -20,7 +20,7 @@ public static class Invitations
  {
   await db.Database.ExecuteSqlInterpolatedAsync($"""SELECT 1 FROM "Settings" WHERE "Id"={business.Id} FOR UPDATE""");
   await db.Entry(business).ReloadAsync();
-  if(await db.Employees.IgnoreQueryFilters().AnyAsync(e=>e.BusinessId==business.Id&&e.UserId==user.Id))
+  if(await db.Employees.IgnoreQueryFilters().AnyAsync(e=>e.BusinessId==business.Id&&e.UserId==user.Id&&(e.Enabled||e.Administrator)))
    throw new ApiError(409,"A conta já possui um vínculo com a empresa. Consulte o administrador.");
   var prior=await db.MembershipApplications.IgnoreQueryFilters().SingleOrDefaultAsync(x=>x.BusinessId==business.Id&&x.UserId==user.Id);
   if(prior is null){db.MembershipApplications.Add(new(){UserId=user.Id,RequestedAt=clock.GetUtcNow()});}
@@ -49,7 +49,7 @@ public static class Invitations
    from r in db.MembershipApplications join u in db.Users on r.UserId equals u.Id
    where r.Status=="Pending" select new{r.Id,u.FullName,u.Email,u.EmailConfirmed,r.RequestedAt}).ToArrayAsync()
   ).RequireAuthorization(p=>p.RequireRole(Roles.Owner));
-  api.MapPut("/owner/membership-requests/{id}",async(string id,Decision input,OrbeDb db)=>{
+  api.MapPut("/owner/membership-requests/{id}",async(string id,Decision input,OrbeDb db,Actor actor,TimeProvider clock)=>{
    await using var tx=await db.Database.BeginTransactionAsync();
    await db.Database.ExecuteSqlInterpolatedAsync($"""SELECT 1 FROM "Settings" WHERE "Id"={db.BusinessId} FOR UPDATE""");
    var row=await db.MembershipApplications.SingleOrDefaultAsync(r=>r.Id==id)??throw new ApiError(404,"Solicitação não encontrada.");
@@ -57,22 +57,33 @@ public static class Invitations
    if(input.Approve){
     var user=await db.Users.SingleAsync(u=>u.Id==row.UserId);
     if(!user.Active||!user.EmailConfirmed)throw new ApiError(409,"A conta precisa estar ativa e com e-mail confirmado.");
-    if(await db.Employees.AnyAsync(e=>e.UserId==row.UserId))throw new ApiError(409,"A conta já faz parte da equipe.");
-    var employee=new Employee{UserId=row.UserId,DisplayName=user.FullName};
-    db.Employees.Add(employee);await MembershipCatalog.Copy(db,employee);
+    var member=await db.Employees.SingleOrDefaultAsync(e=>e.UserId==row.UserId);
+    if(member is {Enabled:true} or {Administrator:true})throw new ApiError(409,"A conta já faz parte da equipe.");
+    await TrialPlans.RequireSeat(db);
+    if(member is null){
+     var employee=new Employee{UserId=row.UserId,DisplayName=user.FullName};
+     db.Employees.Add(employee);await MembershipCatalog.Copy(db,employee);
+    }else{
+     member.Enabled=true;
+     member.Version=Guid.NewGuid();
+    }
    }
    row.Status=input.Approve?"Approved":"Rejected";
+   RecordAudit.Add(db,actor,clock.GetUtcNow(),id,input.Approve?"Ingresso aprovado":"Ingresso rejeitado","Estado da solicitação de ingresso");
    await db.SaveChangesAsync();await tx.CommitAsync();return Results.NoContent();
   }).RequireAuthorization(p=>p.RequireRole(Roles.Owner));
   api.MapGet("/platform/invitations",async(Actor actor,OrbeDb db)=>{
    Platform(actor);
    return await db.Settings.IgnoreQueryFilters().OrderBy(b=>b.Name).Select(b=>new{b.Id,b.Name,b.Slug,code=b.InvitationCode}).ToArrayAsync();
   });
-  api.MapPost("/platform/invitations/{id:int}/rotate",async(int id,Actor actor,OrbeDb db)=>{
+  api.MapPost("/platform/invitations/{id:int}/rotate",async(int id,Actor actor,OrbeDb db,TimeProvider clock)=>{
    Platform(actor);await using var tx=await db.Database.BeginTransactionAsync();
    await db.Database.ExecuteSqlInterpolatedAsync($"""SELECT 1 FROM "Settings" WHERE "Id"={id} FOR UPDATE""");
    var business=await db.Settings.IgnoreQueryFilters().SingleOrDefaultAsync(b=>b.Id==id)??throw new ApiError(404,"Empresa não encontrada.");
-   business.InvitationCode=NewCode();await db.SaveChangesAsync();await tx.CommitAsync();return Results.Ok(new{code=business.InvitationCode});
+   business.InvitationCode=NewCode();
+   db.BusinessId=id;
+   RecordAudit.Add(db,actor,clock.GetUtcNow(),id.ToString(),"Convite da empresa renovado","Código de convite");
+   await db.SaveChangesAsync();await tx.CommitAsync();return Results.Ok(new{code=business.InvitationCode});
   });
  }
  private static void Platform(Actor actor)

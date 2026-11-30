@@ -154,7 +154,97 @@ internal static class ChecksMain
   staff1.DefaultRequestHeaders.Remove("X-Orbe-Business");
   client1.DefaultRequestHeaders.Add("X-Orbe-Business","studio-qa");
   factory.Clock.Now=At(12).AddDays(-1);
+  var studio=(await Get(owner,"/api/v1/platform/businesses")).EnumerateArray().Single(x=>x.GetProperty("slug").GetString()=="studio-qa");
+  var studioId=studio.GetProperty("id").GetInt32();
+  var visibilityPath=$"/api/v1/platform/businesses/{studioId}/visibility";
+  await Send(staff1,HttpMethod.Put,visibilityPath,new{version=studio.GetProperty("version").GetGuid(),listed=false},403);
+  var hiddenStudio=await Send(owner,HttpMethod.Put,visibilityPath,new{version=studio.GetProperty("version").GetGuid(),listed=false});
+  Check(!(await Get(anonymous,"/api/v1/public/businesses?q=studio-qa")).EnumerateArray().Any(),"Empresa oculta sai da busca");
+  Check((await Get(client1,"/api/v1/public/info")).GetProperty("publicBookingOpen").GetBoolean(),"O endereço direto mantém as reservas abertas");
+  await Send(owner,HttpMethod.Put,visibilityPath,new{version=hiddenStudio.GetProperty("version").GetGuid(),listed=true});
+  staff1.DefaultRequestHeaders.Add("X-Orbe-Business","studio-qa");
+  var onlinePath=$"/api/v1/team/online-booking?employeeId={secondEmployee}";
+  await Send(staff1,HttpMethod.Put,onlinePath,new{enabled=false});
+  Check(!(await Get(client1,"/api/v1/public/employees")).EnumerateArray().Any(x=>Id(x)==secondEmployee),"Profissional indisponível sai da lista pública");
+  await Send(client1,HttpMethod.Post,"/api/v1/bookings",new{employeeId=secondEmployee,serviceId=Id(secondaryService),start=At(9)},404,key:"blocked-online");
+  Check(!(await Get(staff1,$"/api/v1/team/hours?employeeId={secondEmployee}")).GetProperty("acceptsOnlineBookings").GetBoolean(),"Equipe mantém acesso à jornada");
+  await Send(staff1,HttpMethod.Put,onlinePath,new{enabled=true});
+  staff1.DefaultRequestHeaders.Remove("X-Orbe-Business");
   var nextDay=await Send(client1,HttpMethod.Post,"/api/v1/bookings",new{employeeId=secondEmployee,serviceId=Id(secondaryService),start=At(9)},key:"next-day-studio");
+  var bookingCardId=nextDay.GetProperty("clientCardId").GetString()!;
+  Check(!string.IsNullOrWhiteSpace(bookingCardId),"Primeira reserva cria ficha vinculada à agenda");
+  staff1.DefaultRequestHeaders.Add("X-Orbe-Business","studio-qa");
+  var cardView=await Get(staff1,$"/api/v1/team/clients/{bookingCardId}");
+  Check(cardView.GetProperty("history").EnumerateArray().Any(x=>Id(x)==Id(nextDay)),"Histórico da ficha inclui a reserva");
+  await Send(staff1,HttpMethod.Put,$"/api/v1/team/clients/{bookingCardId}",new{name="Nome de atendimento",phone="11999990000",observations="Nota interna QA",version=cardView.GetProperty("card").GetProperty("version").GetGuid()});
+  var contactView=await Get(staff1,$"/api/v1/team/clients/{bookingCardId}");
+  Check(contactView.GetProperty("accountContact").GetProperty("name").GetString()!="Nome de atendimento"&&
+   contactView.GetProperty("card").GetProperty("name").GetString()=="Nome de atendimento","Os dados da conta ficam disponíveis para preencher a ficha explicitamente");
+  var directoryResults=await Get(staff1,"/api/v1/team/client-directory?q=0000");
+  var directoryEntry=directoryResults.EnumerateArray().Single(x=>x.GetProperty("name").GetString()=="Nome de atendimento");
+  Check(directoryEntry.GetProperty("phoneEnding").GetString()=="0000"&&directoryEntry.EnumerateObject().Count()==2,
+   "Busca interna retorna somente nome e final do telefone");
+  var manual=await Send(staff1,HttpMethod.Post,"/api/v1/team/clients",new{employeeId=secondEmployee,name="Cliente sem conta",workplace="Local sintético"});
+  await Send(staff1,HttpMethod.Post,"/api/v1/team/appointments",new{employeeId=secondEmployee,clientCardId=Id(manual),serviceId="invalid-qa",title="Atendimento manual QA",start=At(17),end=At(17,30),expectedCents=0},400);
+  var manualBooking=await Send(staff1,HttpMethod.Post,"/api/v1/team/appointments",new{employeeId=secondEmployee,clientCardId=Id(manual),serviceId=Id(secondaryService),title="Atendimento manual QA",start=At(17),end=At(17,30),expectedCents=0});
+  Check(manualBooking.GetProperty("clientCardId").GetString()==Id(manual)&&manualBooking.GetProperty("clientId").ValueKind==JsonValueKind.Null&&
+   manualBooking.GetProperty("serviceId").GetString()==Id(secondaryService),"Atendimento manual mantém ficha e serviço vinculados sem criar conta");
+  await Send(staff1,HttpMethod.Delete,$"/api/v1/team/appointments/{Id(manualBooking)}",Version(manualBooking),204);
+  var suggestionPath=$"/api/v1/team/appointments/suggestion?employeeId={secondEmployee}&durationMinutes=30&from=2026-11-02";
+  await Send(staff1,HttpMethod.Put,onlinePath,new{enabled=false});
+  factory.Clock.Now=At(8,50);
+  var slot=(await Get(staff1,suggestionPath)).GetProperty("slot");
+  Check(slot.GetProperty("start").GetDateTimeOffset()==At(9,30)&&slot.GetProperty("end").GetDateTimeOffset()==At(10),
+   "Horário manual usa jornada, fuso e duração, pula reserva existente e independe da abertura e antecedência públicas");
+  await Send(staff1,HttpMethod.Get,suggestionPath.Replace("durationMinutes=30","durationMinutes=0"),expected:400);
+  var tooLong=(await Get(staff1,suggestionPath.Replace("durationMinutes=30","durationMinutes=1440"))).GetProperty("slot");
+  Check(tooLong.ValueKind==JsonValueKind.Null,"Sugestão vazia quando a duração não cabe na jornada");
+  await Send(client1,HttpMethod.Get,suggestionPath,expected:403);
+  await Send(staff1,HttpMethod.Put,onlinePath,new{enabled=true});
+  factory.Clock.Now=At(12).AddDays(-1);
+  var walkInPath=$"/api/v1/team/appointments?employeeId={secondEmployee}";
+  var publicSlotsPath=$"/api/v1/public/availability?employeeId={secondEmployee}&serviceId={Id(secondaryService)}&from=2026-11-02";
+  async Task<DateTimeOffset[]> PublicStarts()=> (await Get(client1,publicSlotsPath)).GetProperty("days")[0].GetProperty("slots")
+   .EnumerateArray().Select(x=>x.GetProperty("start").GetDateTimeOffset()).ToArray();
+  DateTimeOffset[] overlappingSlots=[At(14,45),At(15),At(15,15),At(15,30)];
+  Check(overlappingSlots.All((await PublicStarts()).Contains),"Horários livres exibidos antes do agendamento manual");
+  const string walkInPhone="(11) 90000-1111";
+  var walkInRequest=new{id=Guid.NewGuid().ToString("N"),employeeId=secondEmployee,legacyClient="Cliente sem conta",
+   manualClientPhone=walkInPhone,title="Serviço avulso QA",start=At(15),end=At(15,45),expectedCents=4500,priceFrom=true};
+  var walkIn=await Send(staff1,HttpMethod.Post,"/api/v1/team/appointments",walkInRequest);
+  var availableWhileBooked=await PublicStarts();
+  Check(!overlappingSlots.Any(availableWhileBooked.Contains)&&availableWhileBooked.Contains(At(14,30))&&availableWhileBooked.Contains(At(15,45)),
+   "O agendamento manual retira todo período sobreposto e mantém os horários adjacentes");
+  await Send(client1,HttpMethod.Post,"/api/v1/bookings",new{employeeId=secondEmployee,serviceId=Id(secondaryService),start=At(15,30)},409,key:"walk-in-overlap");
+  var retry=await Send(staff1,HttpMethod.Post,"/api/v1/team/appointments",walkInRequest);
+  var walkInRow=(await Get(staff1,walkInPath)).EnumerateArray().Single(x=>Id(x)==Id(walkIn));
+  var cardsWithName=await Get(staff1,$"/api/v1/team/clients?employeeId={secondEmployee}&q=Cliente%20sem%20conta");
+  var unaffectedCard=await Get(staff1,$"/api/v1/team/clients/{Id(manual)}");
+  Check(Id(retry)==Id(walkIn)&&walkInRow.GetProperty("clientCardId").ValueKind==JsonValueKind.Null&&
+   walkInRow.GetProperty("clientId").ValueKind==JsonValueKind.Null&&walkInRow.GetProperty("serviceId").ValueKind==JsonValueKind.Null&&
+   walkInRow.GetProperty("manualClientPhone").GetString()==walkInPhone&&cardsWithName.GetArrayLength()==1&&
+   unaffectedCard.GetProperty("history").GetArrayLength()==0&&unaffectedCard.GetProperty("card").GetProperty("phone").ValueKind==JsonValueKind.Null,
+   "Nome e telefone avulsos ficam no agendamento, inclusive quando já há ficha com o mesmo nome");
+  await Send(staff1,HttpMethod.Post,"/api/v1/team/appointments",walkInRequest with{manualClientPhone="11900001112"},409);
+  var walkInItemPath=$"/api/v1/team/appointments/{Id(walkIn)}";
+  var oldClientEdit=new{employeeId=secondEmployee,walkInRequest.legacyClient,walkInRequest.title,walkInRequest.start,walkInRequest.end,
+   walkInRequest.expectedCents,walkInRequest.priceFrom,version=walkIn.GetProperty("version").GetGuid()};
+  var oldClientResult=await Send(staff1,HttpMethod.Put,walkInItemPath,oldClientEdit);
+  var cleared=await Send(staff1,HttpMethod.Put,walkInItemPath,new{oldClientEdit.employeeId,oldClientEdit.legacyClient,oldClientEdit.title,
+   oldClientEdit.start,oldClientEdit.end,oldClientEdit.expectedCents,oldClientEdit.priceFrom,
+   version=oldClientResult.GetProperty("version").GetGuid(),updateManualClientPhone=true});
+  Check(oldClientResult.GetProperty("manualClientPhone").GetString()==walkInPhone&&cleared.GetProperty("manualClientPhone").ValueKind==JsonValueKind.Null,
+   "Versões antigas preservam o telefone avulso e o formulário novo pode removê-lo");
+  await Send(staff1,HttpMethod.Post,$"/api/v1/bookings/{Id(walkIn)}/cancel",Version(cleared),204);
+  Check(overlappingSlots.All((await PublicStarts()).Contains),"Cancelar o agendamento manual devolve o período à disponibilidade");
+  await Send(staff1,HttpMethod.Delete,walkInItemPath,Version(await Get(staff1,walkInItemPath)),204);
+  staff1.DefaultRequestHeaders.Remove("X-Orbe-Business");
+  await Send(staff1,HttpMethod.Get,$"/api/v1/team/appointments/suggestion?employeeId={e2}&durationMinutes=30",expected:403);
+  await Send(staff1,HttpMethod.Get,$"/api/v1/team/clients/{bookingCardId}",expected:404);
+  await Send(client1,HttpMethod.Get,$"/api/v1/team/clients/{bookingCardId}",expected:403);
+  await Send(client1,HttpMethod.Get,"/api/v1/team/client-directory?q=0000",expected:403);
+  Check((await Get(staff1,"/api/v1/team/client-directory?q=Nome%20de%20atendimento")).GetArrayLength()==0,"Busca de clientes respeita o espaço da empresa");
+  Check(!(await Get(client1,"/api/v1/bookings/mine?business=studio-qa")).GetRawText().Contains("Nota interna QA"),"Observações ficam fora das respostas para cliente");
   Check((await Get(client1,"/api/v1/bookings/mine?business=studio-qa")).EnumerateArray().Single().GetProperty("businessName").GetString()=="Estúdio QA","Filtro lista apenas as reservas da empresa escolhida");
   Check((await Get(client2,"/api/v1/bookings/mine?business=studio-qa")).GetArrayLength()==0,"Filtro de empresa não expõe reservas de outra cliente");
   factory.Clock.Now=At(14).AddDays(-1).AddSeconds(1);
@@ -205,6 +295,43 @@ internal static class ChecksMain
   Check((await Get(client1,"/api/v1/bookings/mine")).EnumerateArray().Any(x=>Id(x)==pendingId&&x.GetProperty("status").GetString()=="Confirmed"),"Remarcação dentro da jornada confirma a ocorrência para a cliente");
   foreach(var item in (await Get(client1,"/api/v1/bookings/mine")).EnumerateArray())
    await Send(staff1,HttpMethod.Delete,$"/api/v1/team/appointments/{Id(item)}",Version(item),204);
+  const string fixedPath="/api/v1/team/recurring";
+  var linkedSeries=new{seriesId=Guid.NewGuid(),employeeId=secondEmployee,title="Série com ficha e catálogo",
+   kind="Atendimento",clientCardId=bookingCardId,serviceId=Id(secondaryService),firstDate="2026-12-07",
+   startTime="10:30:00",endTime="11:00:00",everyDays=1,count=2,expectedCents=2000,notifyUnavailable=true};
+  await Send(staff1,HttpMethod.Post,fixedPath,linkedSeries with{employeeId=e1},404);
+  staff1.DefaultRequestHeaders.Add("X-Orbe-Business","studio-qa");
+  await Send(staff1,HttpMethod.Post,fixedPath,linkedSeries with{serviceId=serviceId},400);
+  var linkedResult=await Send(staff1,HttpMethod.Post,fixedPath,linkedSeries);
+  await Send(staff1,HttpMethod.Post,fixedPath,linkedSeries);
+  await Send(staff1,HttpMethod.Post,fixedPath,linkedSeries with{serviceId=Id(inherited[0])},409);
+  var studioAppointments=await Get(staff1,$"/api/v1/team/appointments?employeeId={secondEmployee}");
+  var linkedOccurrences=studioAppointments.EnumerateArray().Where(x=>x.GetProperty("title").GetString()==linkedSeries.title).ToArray();
+  var linkedClientBookings=await Get(client1,"/api/v1/bookings/mine?business=studio-qa");
+  Check(linkedResult.GetProperty("pending").GetInt32()==1&&linkedOccurrences.Length==2&&
+   linkedOccurrences.All(x=>x.GetProperty("clientCardId").GetString()==bookingCardId&&x.GetProperty("clientId").ValueKind==JsonValueKind.String&&
+    x.GetProperty("serviceId").GetString()==Id(secondaryService)&&x.GetProperty("durationMinutes").GetInt32()==30&&x.GetProperty("expectedCents").GetInt64()==2000)&&
+   linkedClientBookings.EnumerateArray().Count(x=>x.GetProperty("title").GetString()==linkedSeries.title)==1,
+   "Série mantém ficha, conta e serviço nas ocorrências confirmada e pendente sem duplicar");
+  var linkedCardHistory=(await Get(staff1,$"/api/v1/team/clients/{bookingCardId}")).GetProperty("history");
+  Check(linkedOccurrences.All(item=>linkedCardHistory.EnumerateArray().Any(row=>Id(row)==Id(item))),"Ficha vinculada exibe as ocorrências da série no histórico");
+  var looseSeries=new{seriesId=Guid.NewGuid(),linkedSeries.employeeId,title="Série com dados avulsos",linkedSeries.kind,
+   legacyClient="Nome de atendimento",manualClientPhone="11900007777",linkedSeries.firstDate,
+   startTime="13:00:00",endTime="13:30:00",everyDays=7,count=2,expectedCents=2350};
+  var cardsBeforeFixed=(await Get(staff1,$"/api/v1/team/clients?employeeId={secondEmployee}")).GetArrayLength();
+  await Send(staff1,HttpMethod.Post,fixedPath,looseSeries with{legacyClient=""},400);
+  await Send(staff1,HttpMethod.Post,fixedPath,looseSeries);
+  await Send(staff1,HttpMethod.Post,fixedPath,looseSeries with{manualClientPhone="11900007778"},409);
+  var looseOccurrences=(await Get(staff1,$"/api/v1/team/appointments?employeeId={secondEmployee}")).EnumerateArray()
+   .Where(x=>x.GetProperty("title").GetString()==looseSeries.title).ToArray();
+  Check(looseOccurrences.Length==2&&looseOccurrences.All(x=>x.GetProperty("clientId").ValueKind==JsonValueKind.Null&&
+   x.GetProperty("clientCardId").ValueKind==JsonValueKind.Null&&x.GetProperty("serviceId").ValueKind==JsonValueKind.Null&&
+   x.GetProperty("manualClientPhone").GetString()==looseSeries.manualClientPhone)&&
+   (await Get(staff1,$"/api/v1/team/clients?employeeId={secondEmployee}")).GetArrayLength()==cardsBeforeFixed,
+   "Série avulsa guarda o contato em cada ocorrência sem criar ficha nem vincular homônimos");
+  foreach(var item in linkedOccurrences.Concat(looseOccurrences))
+   await Send(staff1,HttpMethod.Delete,$"/api/v1/team/appointments/{Id(item)}",Version(item),204);
+  staff1.DefaultRequestHeaders.Remove("X-Orbe-Business");
   await Send(client1,HttpMethod.Put,"/api/v1/owner/connection",new{version=Guid.NewGuid(),apiUrl="http://localhost"},403);Check(true,"Cliente não altera conexão central");
   await Send(client1,HttpMethod.Get,"/api/v1/team/entries",expected:403);await Send(client1,HttpMethod.Get,"/api/v1/owner/employees",expected:403);Check(true,"Cliente não acessa equipe ou financeiro");
   object Reservation(string employee,DateTimeOffset start)=>new{employeeId=employee,serviceId,start};
@@ -213,6 +340,44 @@ internal static class ChecksMain
   await Send(owner,HttpMethod.Put,"/api/v1/owner/settings",new{version=settings.GetProperty("version").GetString(),name="Orbe QA",importCompleted=true,publicBookingOpen=true,slotMinutes=15,leadMinutes=120,horizonDays=60,cancellationHours=24,timeZoneId="America/Sao_Paulo"});
   var slots=await Get(anonymous,$"/api/v1/public/availability?employeeId={e1}&serviceId={serviceId}&from=2026-11-02");
   Check(slots.GetProperty("days")[0].GetProperty("slots").GetArrayLength()==26,"Disponibilidade real respeita jornada dividida e duração");
+  var rulesPath=$"/api/v1/team/booking-rules?employeeId={e1}";
+  await Send(staff2,HttpMethod.Get,rulesPath,expected:403);
+  var defaults=await Get(staff1,rulesPath);
+  var custom=new{version=defaults.GetProperty("version").GetGuid(),enabled=true,appointmentGapMinutes=20,
+   cancellationNoticeHours=(int?)12,rescheduleNoticeHours=(int?)24};
+  var configured=await Send(staff1,HttpMethod.Put,rulesPath,custom);
+  await Send(staff1,HttpMethod.Put,rulesPath,custom,409);
+  var otherRules=await Get(staff2,$"/api/v1/team/booking-rules?employeeId={e2}");
+  Check(otherRules.GetProperty("appointmentGapMinutes").GetInt32()==0&&otherRules.GetProperty("cancellationNoticeHours").ValueKind==JsonValueKind.Null,
+   "Pausa e prazos ficam restritos ao profissional selecionado");
+  var gapDay=At(10).AddDays(7);
+  var gapAppointment=await Send(staff1,HttpMethod.Post,"/api/v1/team/appointments",new{employeeId=e1,title="Pausa QA",
+   start=gapDay,end=gapDay.AddMinutes(30),expectedCents=0});
+  var gapSlots=(await Get(anonymous,$"/api/v1/public/availability?employeeId={e1}&serviceId={serviceId}&from=2026-11-09"))
+   .GetProperty("days")[0].GetProperty("slots").EnumerateArray().Select(x=>x.GetProperty("start").GetDateTimeOffset()).ToArray();
+  Check(!gapSlots.Contains(gapDay.AddMinutes(-60))&&!gapSlots.Contains(gapDay.AddMinutes(45))&&gapSlots.Contains(gapDay.AddHours(1)),
+   "Disponibilidade pública deixa a pausa dos dois lados de um atendimento");
+  await Send(staff1,HttpMethod.Post,"/api/v1/team/appointments",new{employeeId=e1,title="Invade pausa",
+   start=gapDay.AddMinutes(45),end=gapDay.AddHours(1),expectedCents=0},409);
+  await Send(client1,HttpMethod.Post,"/api/v1/bookings",Reservation(e1,gapDay.AddMinutes(45)),409,"professional-gap-closed");
+  var ruledBooking=await Send(client1,HttpMethod.Post,"/api/v1/bookings",Reservation(e1,gapDay.AddHours(1)),key:"professional-gap-open");
+  var ruledMine=(await Get(client1,"/api/v1/bookings/mine")).EnumerateArray().Single(x=>Id(x)==Id(ruledBooking));
+  Check(ruledMine.GetProperty("cancelUntil").GetDateTimeOffset()==gapDay.AddHours(-11)&&
+   ruledMine.GetProperty("rescheduleUntil").GetDateTimeOffset()==gapDay.AddHours(-23)&&
+   ruledMine.GetProperty("canCancel").GetBoolean()&&ruledMine.GetProperty("canReschedule").GetBoolean(),
+   "Reserva mostra os prazos próprios de cancelamento e remarcação");
+  factory.Clock.Now=At(0).AddDays(7);
+  var outsideNotices=(await Get(client1,"/api/v1/bookings/mine")).EnumerateArray().Single(x=>Id(x)==Id(ruledBooking));
+  Check(!outsideNotices.GetProperty("canCancel").GetBoolean()&&!outsideNotices.GetProperty("canReschedule").GetBoolean(),
+   "Ações da cliente ficam indisponíveis depois dos prazos do profissional");
+  await Send(client1,HttpMethod.Post,$"/api/v1/bookings/{Id(ruledBooking)}/cancel",Version(ruledBooking),409);
+  await Send(client1,HttpMethod.Post,$"/api/v1/bookings/{Id(ruledBooking)}/move",new{start=gapDay.AddDays(7),version=ruledBooking.GetProperty("version")},409);
+  await Send(client1,HttpMethod.Get,$"/api/v1/bookings/{Id(ruledBooking)}/availability?from=2026-11-16",expected:409);
+  await Send(staff1,HttpMethod.Delete,$"/api/v1/team/appointments/{Id(ruledBooking)}",Version(ruledBooking),204);
+  await Send(staff1,HttpMethod.Delete,$"/api/v1/team/appointments/{Id(gapAppointment)}",Version(gapAppointment),204);
+  await Send(staff1,HttpMethod.Put,rulesPath,custom with{version=configured.GetProperty("version").GetGuid(),
+   appointmentGapMinutes=0,cancellationNoticeHours=null,rescheduleNoticeHours=null});
+  factory.Clock.Now=At(6);
   async Task<(HttpClient Client,int Code,JsonElement Row)> TryBook(HttpClient c,string key)
   {using var request=new HttpRequestMessage(HttpMethod.Post,"/api/v1/bookings"){Content=JsonContent.Create(Reservation(e1,At(9)))};request.Headers.Add("Idempotency-Key",key);using var response=await c.SendAsync(request);var row=await response.Content.ReadFromJsonAsync<JsonElement>();return(c,(int)response.StatusCode,row);}
   var race=await Task.WhenAll(TryBook(client1,"race-one"),TryBook(client2,"race-two"));
@@ -228,8 +393,18 @@ internal static class ChecksMain
   await Send(staff2,HttpMethod.Delete,$"/api/v1/team/entries/{Id(money)}",Version(money),403);Check(true,"Funcionário não exclui financeiro de outro");
   await Send(staff1,HttpMethod.Post,"/api/v1/team/blocks",new{employeeId=e1,title="Compromisso privado",kind="Compromisso",start=At(9,30),end=At(10,30)},409);Check(true,"Compromisso que conflita com reserva é recusado");
   await Send(staff1,HttpMethod.Put,$"/api/v1/team/hours?employeeId={e1}",new{version=ownHours.GetProperty("version").GetString(),weekly=Array.Empty<object>(),exceptions=Array.Empty<object>()},409);Check(true,"Mudança de jornada que perde reserva é recusada");
-  await Send(staff1,HttpMethod.Delete,$"/api/v1/team/appointments/{Id(booking)}",Version(booking),204);
+  var bookingPath=$"/api/v1/team/appointments/{Id(booking)}";
+  await Send(staff2,HttpMethod.Get,bookingPath+"/deletion-preview",expected:403);
+  var deletionPreview=await Get(staff1,bookingPath+"/deletion-preview");
+  Check(deletionPreview.GetProperty("entryCount").GetInt32()==1&&deletionPreview.GetProperty("entries").EnumerateArray().Single().GetProperty("description").GetString()=="Recebimento vinculado",
+   "Prévia de exclusão mostra apenas os lançamentos vinculados ao agendamento");
+  object ConfirmDeletion(JsonElement preview)=>new{version=preview.GetProperty("version"),impactVersion=preview.GetProperty("impactVersion")};
+  await Send(staff1,HttpMethod.Put,$"/api/v1/team/entries/{Id(money)}",new{version=money.GetProperty("version"),description="Recebimento revisado",date="2026-11-02",cents=12000});
+  await Send(staff1,HttpMethod.Delete,bookingPath,ConfirmDeletion(deletionPreview),409);
+  await Send(staff1,HttpMethod.Delete,bookingPath,ConfirmDeletion(await Get(staff1,bookingPath+"/deletion-preview")),204);
   Check((await Get(staff1,"/api/v1/team/entries")).EnumerateArray().Single().GetProperty("id").GetString()==Id(loose),"Exclusão transacional remove financeiro vinculado e mantém avulso");
+  var deletionAudit=await Get(owner,"/api/v1/platform/records/audit?businessId=1&q="+Id(booking));
+  Check(deletionAudit.EnumerateArray().Any(x=>x.GetProperty("name").GetString()=="Agendamento excluído"),"A exclusão confirmada aparece no histórico de alterações da empresa");
   var later=await Send(client1,HttpMethod.Post,"/api/v1/bookings",Reservation(e1,At(10).AddDays(7)),key:"later-one");
   await Send(client2,HttpMethod.Post,"/api/v1/bookings",Reservation(e1,At(11).AddDays(7)),key:"later-two");
   await Send(client1,HttpMethod.Post,$"/api/v1/bookings/{Id(later)}/move",new{version=later.GetProperty("version").GetString(),start=At(11).AddDays(7)},409);
@@ -331,6 +506,315 @@ internal static class ChecksMain
   await BusinessFeatureChecks.Verify(owner,anonymous,factory);
   await AvailabilityFeatureChecks.Verify(owner,anonymous,factory);
   await ReceiptBirthdayChecks.Verify(owner,anonymous,factory);
+  var initialClock=factory.Clock.Now;
+  factory.Mail.Ready=true;
+  using var trialBuyer=await Client("trialcase");
+  await Send(anonymous,HttpMethod.Post,"/api/v1/trials",new{plan="professional"},401);
+  var personalTrial=await Send(trialBuyer,HttpMethod.Post,"/api/v1/trials",new{plan="professional"});
+  var repeated=await Send(trialBuyer,HttpMethod.Post,"/api/v1/trials",new{plan="professional"});
+  Check(personalTrial.GetProperty("slug").GetString()==repeated.GetProperty("slug").GetString()&&personalTrial.GetProperty("trialUntil").GetDateTimeOffset()==initialClock.AddDays(30),"Teste profissional dura 30 dias e reenvio não cria novo espaço");
+  using var trialUser=await Login("trialcase@example.test");
+  trialUser.DefaultRequestHeaders.Add("X-Orbe-Business",personalTrial.GetProperty("slug").GetString());
+  var access=await Get(trialUser,"/api/v1/team/access");
+  Check(access.GetProperty("agendaLimit").GetInt32()==1&&!access.GetProperty("expired").GetBoolean(),"O teste profissional libera uma agenda ativa");
+  await Send(trialUser,HttpMethod.Post,"/api/v1/owner/employees",new{userName="extra.qa",email="extra.qa@example.test",fullName="Agenda 2",password=Password},409);
+  var trialEmployee=Id((await Get(trialUser,"/api/v1/team/employees")).EnumerateArray().Single());
+  var expires=initialClock.AddDays(30);
+  var appointmentDate=DateOnly.FromDateTime(expires.AddDays(1).DateTime);
+  var upcomingStart=new DateTimeOffset(appointmentDate.ToDateTime(new TimeOnly(10,0)),expires.Offset);
+  await SetHours(trialUser,trialEmployee,[new{day=(int)appointmentDate.DayOfWeek,window=new{startMinute=540,endMinute=720}}]);
+  var upcoming=await Send(trialUser,HttpMethod.Post,"/api/v1/team/appointments",new{employeeId=trialEmployee,title="Reserva existente QA",start=upcomingStart,end=upcomingStart.AddMinutes(30),expectedCents=5000});
+  var priorService=await Send(trialUser,HttpMethod.Post,"/api/v1/team/appointments",new{employeeId=trialEmployee,title="Atendimento concluído QA",start=expires.AddDays(-1),end=expires.AddDays(-1).AddMinutes(30),expectedCents=5000,priceFrom=true});
+  factory.Clock.Now=initialClock.AddDays(30);
+  using var expiredTrialUser=await Login("trialcase@example.test");
+  expiredTrialUser.DefaultRequestHeaders.Add("X-Orbe-Business",personalTrial.GetProperty("slug").GetString());
+  Check((await Get(expiredTrialUser,"/api/v1/team/access")).GetProperty("expired").GetBoolean(),"Teste vence no instante previsto");
+  await Get(expiredTrialUser,"/api/v1/team/appointments");
+  await Send(expiredTrialUser,HttpMethod.Post,"/api/v1/team/appointments",new{title="Bloqueado após fim"},403);
+  var moveExisting=$"/api/v1/team/appointments/{Id(upcoming)}/reschedule";
+  await Send(expiredTrialUser,HttpMethod.Post,moveExisting,new{start=upcomingStart.AddHours(3),version=upcoming.GetProperty("version")},409);
+  var afterExpiryMove=await Send(expiredTrialUser,HttpMethod.Post,moveExisting,new{start=upcomingStart.AddHours(1),version=upcoming.GetProperty("version")});
+  Check(afterExpiryMove.GetProperty("end").GetDateTimeOffset()==upcomingStart.AddMinutes(90),"Após vencer o teste, administrador pode remarcar atendimento existente respeitando jornada e duração");
+  var receiptDate=DateOnly.FromDateTime(expires.AddDays(-1).DateTime);
+  object TrialReceipt(string? appointmentId)=>new{employeeId=trialEmployee,appointmentId,description="Recebimento QA",kind="Receita",date=receiptDate,cents=5000};
+  await Send(expiredTrialUser,HttpMethod.Post,"/api/v1/team/entries",TrialReceipt(null),403);
+  await Send(expiredTrialUser,HttpMethod.Post,"/api/v1/team/entries",TrialReceipt(Id(upcoming)),403);
+  var postExpiryReceipt=await Send(expiredTrialUser,HttpMethod.Post,"/api/v1/team/entries",TrialReceipt(Id(priorService)));
+  var editedReceipt=await Send(expiredTrialUser,HttpMethod.Put,$"/api/v1/team/entries/{Id(postExpiryReceipt)}",new{version=postExpiryReceipt.GetProperty("version"),description="Recebimento corrigido QA",date=receiptDate,cents=6000});
+  Check(editedReceipt.GetProperty("cents").GetInt64()==6000,"Após vencer o teste, profissional registra e corrige recebimento de atendimento já concluído");
+  await Send(expiredTrialUser,HttpMethod.Post,$"/api/v1/bookings/{Id(upcoming)}/cancel",Version(afterExpiryMove),204);
+  factory.Clock.Now=initialClock;
+  var businessTrial=await Send(trialBuyer,HttpMethod.Post,"/api/v1/trials",new{plan="business",companyName="Studio Trial"});
+  trialUser.DefaultRequestHeaders.Remove("X-Orbe-Business");
+  trialUser.DefaultRequestHeaders.Add("X-Orbe-Business",businessTrial.GetProperty("slug").GetString());
+  var businessAccess=await Get(trialUser,"/api/v1/team/access");
+  var companyProfile=await Get(trialUser,"/api/v1/auth/me");
+  Check(businessAccess.GetProperty("agendaLimit").GetInt32()==5&&(await Get(trialUser,"/api/v1/team/employees")).EnumerateArray().All(x=>!x.GetProperty("enabled").GetBoolean())&&
+   companyProfile.GetProperty("roles").EnumerateArray().Any(x=>x.GetString()==Roles.Owner)&&companyProfile.GetProperty("employeeId").ValueKind==JsonValueKind.Null,
+   "Administrador do teste Empresas gerencia a equipe sem consumir vaga até ativar sua agenda");
+  object StaffSeat(int index)=>new{userName=$"seat{index}.qa",email=$"seat{index}.qa@example.test",fullName=$"Agenda sintética {index}",password=Password};
+  var seats=new List<JsonElement>();
+  for(var i=1;i<=5;i++)seats.Add(await Send(trialUser,HttpMethod.Post,"/api/v1/owner/employees",StaffSeat(i)));
+  await Send(trialUser,HttpMethod.Post,"/api/v1/owner/employees",StaffSeat(6),409);
+  await Send(trialUser,HttpMethod.Delete,$"/api/v1/owner/memberships/{Id(seats[0])}",Version(seats[0]),204);
+  await Send(trialUser,HttpMethod.Post,"/api/v1/owner/employees",StaffSeat(6));
+  Check((await Get(trialUser,"/api/v1/team/employees")).EnumerateArray().Count(x=>x.GetProperty("enabled").GetBoolean())==5,"Teste Empresas bloqueia a sexta agenda e permite reutilizar a vaga liberada");
+  const string grants="/api/v1/platform/complimentary-access";
+  await Send(trialUser,HttpMethod.Get,grants,expected:403);
+  var grant=await Send(owner,HttpMethod.Post,grants,new{username="trialcase@example.test"});
+  await Send(owner,HttpMethod.Post,grants,new{username="trialcase@example.test"},409);
+  using var granted=await Login("trialcase@example.test");
+  granted.DefaultRequestHeaders.Add("X-Orbe-Business",grant.GetProperty("slug").GetString());
+  var grantedAccess=await Get(granted,"/api/v1/team/access");
+  Check(grantedAccess.GetProperty("complimentaryActive").GetBoolean()&&grantedAccess.GetProperty("trialUntil").ValueKind==JsonValueKind.Null,"Concessão gratuita independente, sem prazo ou permissão global");
+  var grantPath=grants+"/"+grant.GetProperty("id").GetInt32();
+  var revoked=await Send(owner,HttpMethod.Put,grantPath,new{version=grant.GetProperty("version"),active=false});
+  await Send(granted,HttpMethod.Post,"/api/v1/team/appointments",new{title="Concessão revogada"},403);
+  await Send(owner,HttpMethod.Put,grantPath,new{version=revoked.GetProperty("version"),active=true});
+  Check((await Get(granted,"/api/v1/team/access")).GetProperty("complimentaryActive").GetBoolean(),"Revoga e reativa concessão preservando o espaço");
+  using var linkingStaff=await Login("staff1");
+  linkingStaff.DefaultRequestHeaders.Add("X-Orbe-Business","studio-qa");
+  var manualForLink=await Send(linkingStaff,HttpMethod.Post,"/api/v1/team/clients",new{employeeId=secondEmployee,name="Cliente para vínculo"});
+  var bookingForLink=await Send(linkingStaff,HttpMethod.Post,"/api/v1/team/appointments",new{employeeId=secondEmployee,clientCardId=Id(manualForLink),title="Histórico QA",start=At(17),end=At(17,30),expectedCents=0});
+  await Send(linkingStaff,HttpMethod.Post,$"/api/v1/team/clients/{Id(manualForLink)}/link",new{email="trialcase@example.test"},204);
+  var invite=factory.Mail.Items.Last(x=>x.Subject=="Vincule sua ficha no Orbe");
+  var link=new Uri(invite.Body.Split(' ').Last());
+  var query=Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(link.Query);
+  var confirmation=$"/api/v1/client-card-link/{query["empresa"]}/{query["ficha"]}";
+  var token=new{token=query["token"].ToString()};
+  using var otherClient=await Client("othercardlink");
+  await Send(otherClient,HttpMethod.Post,confirmation,token,400);
+  await Send(trialBuyer,HttpMethod.Post,confirmation,token,204);
+  await Send(trialBuyer,HttpMethod.Post,confirmation,token,400);
+  var linked=await Get(linkingStaff,$"/api/v1/team/clients/{Id(manualForLink)}");
+  Check(linked.GetProperty("card").GetProperty("clientId").ValueKind==JsonValueKind.String&&linked.GetProperty("history").EnumerateArray().Any(x=>Id(x)==Id(bookingForLink)),"Somente a conta convidada vincula a ficha uma vez e mantém o histórico");
+  await Send(owner,HttpMethod.Post,grants+"/invite",new{fullName="Profissional Convidada",email="freeinvite@example.test"},204);
+  var freeInvite=new Uri(factory.Mail.Items.Last(x=>x.Subject=="Ative seu acesso profissional gratuito ao Orbe").Body.Split(' ').Last());
+  var freeQuery=Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(freeInvite.Query);
+  var activate=new{userId=freeQuery["userId"].ToString(),token=freeQuery["token"].ToString(),password=Password};
+  await Send(anonymous,HttpMethod.Post,"/api/v1/complimentary-access/activate",activate,204);
+  await Send(anonymous,HttpMethod.Post,"/api/v1/complimentary-access/activate",activate,400);
+  using var freeUser=await Login("freeinvite@example.test");
+  Check((await Get(freeUser,"/api/v1/businesses/mine")).GetArrayLength()==1,"Convite cria conta e ativa espaço grátis uma única vez");
+  const string records="/api/v1/platform/records/employees?businessId=1&q=Profissional";
+  await Send(freeUser,HttpMethod.Get,records,expected:403);
+  Check((await Get(owner,records)).GetArrayLength()>0,"Consulta administrativa aplica busca e bloqueia usuários comuns");
+  using var scopedOwner=await Login("WillianBN");
+  scopedOwner.DefaultRequestHeaders.Add("X-Orbe-Business","studio-qa");
+  Check((await Get(scopedOwner,"/api/v1/auth/me")).GetProperty("roles").EnumerateArray().Any(x=>x.GetString()==Roles.Owner),
+   "Administração global mantém o perfil administrativo ao abrir outra empresa");
+  var destination=await Send(scopedOwner,HttpMethod.Post,"/api/v1/owner/memberships",new{username="freeinvite@example.test",administrator=true});
+  var appointment=await Get(scopedOwner,$"/api/v1/team/appointments/{Id(bookingForLink)}");
+  var transferPath=$"/api/v1/team/appointments/{Id(bookingForLink)}/transfer";
+  var transfer=new{version=appointment.GetProperty("version"),employeeId=Id(destination)};
+  trialBuyer.DefaultRequestHeaders.Add("X-Orbe-Business","studio-qa");
+  await Send(trialBuyer,HttpMethod.Post,transferPath,transfer,403);
+  await Send(scopedOwner,HttpMethod.Post,transferPath,transfer,409);
+  await SetHours(scopedOwner,Id(destination),[new{day=1,window=new{startMinute=1020,endMinute=1080}}]);
+  var transferred=await Send(scopedOwner,HttpMethod.Post,transferPath,transfer);
+  Check(transferred.GetProperty("employeeId").GetString()==Id(destination)&&transferred.GetProperty("clientCardId").GetString()!=Id(manualForLink),"Transferência respeita jornada e usa a ficha da agenda de destino");
+  Check((await Get(trialBuyer,"/api/v1/notifications")).GetProperty("items").EnumerateArray().Any(x=>x.GetProperty("kind").GetString()=="Transfer"),"Transferência avisa a cliente");
+  var reschedulePath=$"/api/v1/team/appointments/{Id(bookingForLink)}/reschedule";
+  await Send(scopedOwner,HttpMethod.Post,reschedulePath,new{start=At(18),version=transferred.GetProperty("version")},409);
+  var movedBooking=await Send(scopedOwner,HttpMethod.Post,reschedulePath,new{start=At(17,30),version=transferred.GetProperty("version")});
+  Check(movedBooking.GetProperty("end").GetDateTimeOffset()==At(18)&&(await Get(trialBuyer,"/api/v1/notifications")).GetProperty("items").EnumerateArray().Any(x=>x.GetProperty("kind").GetString()=="Reschedule"),"Remarcação preserva duração, valida jornada e avisa a cliente");
+  await Send(scopedOwner,HttpMethod.Delete,$"/api/v1/owner/memberships/{secondEmployee}",Version((await Get(scopedOwner,"/api/v1/owner/employees")).EnumerateArray().Single(x=>Id(x)==secondEmployee)),204);
+  await Send(linkingStaff,HttpMethod.Get,"/api/v1/team/employees",expected:403);
+  Check((await Get(linkingStaff,"/api/v1/auth/me")).GetProperty("id").ValueKind==JsonValueKind.String,"Remover profissional encerra somente o vínculo com a empresa");
+  var companyId=(await Get(owner,"/api/v1/platform/businesses")).EnumerateArray().Single(x=>x.GetProperty("slug").GetString()=="studio-qa").GetProperty("id").GetInt32();
+  var audits=await Get(owner,$"/api/v1/platform/records/audit?businessId={companyId}&q={Id(bookingForLink)}");
+  Check(audits.EnumerateArray().Any(x=>x.GetProperty("name").GetString()=="Atendimento remarcado"&&x.GetProperty("actorId").ValueKind==JsonValueKind.String),"Auditoria registra autor, horário e campos alterados sem copiar observações");
+  var staffAccountId=Id(await Get(linkingStaff,"/api/v1/auth/me"));
+  var accountPath=$"/api/v1/platform/accounts/{staffAccountId}";
+  await Send(linkingStaff,HttpMethod.Get,accountPath,expected:403);
+  var editable=await Get(owner,accountPath);
+  var deactivation=new{fullName=editable.GetProperty("fullName"),active=false,version=editable.GetProperty("version")};
+  await Send(owner,HttpMethod.Put,accountPath+"?businessId=1",deactivation,204);
+  await Send(owner,HttpMethod.Put,accountPath+"?businessId=1",deactivation,409);
+  await Send(linkingStaff,HttpMethod.Get,"/api/v1/auth/me",expected:401);
+  editable=await Get(owner,accountPath);
+  await Send(owner,HttpMethod.Put,accountPath+"?businessId=1",new{fullName=editable.GetProperty("fullName"),active=true,version=editable.GetProperty("version")},204);
+  using var reactivated=await Login("staff1");
+  Check(Id(await Get(reactivated,"/api/v1/auth/me"))==staffAccountId,"Administração global desativa sessões, reativa a mesma conta e rejeita edição desatualizada");
+  var webhookConfig=factory.Services.GetRequiredService<IConfiguration>();
+  const string webhookToken="synthetic-test-kiwify-token-only";
+  const string webhookBody="""
+   {"order_id":"9b1c2d3e-0000-4000-8000-000000000001","order_status":"paid","webhook_event_type":"order_approved","subscription_id":"5f6e7d8c-0000-4000-8000-000000000001","Subscription":{"plan":{"id":"qa-plan"},"customer_access":{"access_until":"2026-12-31T03:00:00Z"}}}
+   """;
+  var webhookBytes=System.Text.Encoding.UTF8.GetBytes(webhookBody);
+  var signature=Convert.ToHexStringLower(System.Security.Cryptography.HMACSHA1.HashData(System.Text.Encoding.UTF8.GetBytes(webhookToken),webhookBytes));
+  async Task<HttpStatusCode> Webhook(string signed,string body=webhookBody)
+  {
+   using var content=new StringContent(body,System.Text.Encoding.UTF8,"application/json");
+   using var result=await anonymous.PostAsync("/api/v1/webhooks/kiwify?signature="+signed,content);
+   return result.StatusCode;
+  }
+  Check(await Webhook(signature)==HttpStatusCode.NotFound,"Webhook Kiwify fica desativado por padrão");
+  webhookConfig["Kiwify:Enabled"]="true";
+  webhookConfig["Kiwify:WebhookToken"]=webhookToken;
+  Check(await Webhook(signature,webhookBody+" ")==HttpStatusCode.Unauthorized,"Webhook rejeita alterações no corpo assinado");
+  var deliveries=await Task.WhenAll(Webhook(signature),Webhook(signature));
+  await using(var verify=new NpgsqlConnection(connection)){
+   await verify.OpenAsync();
+   await using var count=new NpgsqlCommand("""SELECT count(*) FROM "KiwifyWebhookEvents" WHERE "PlanId"='qa-plan'""",verify);
+   Check(deliveries.All(result=>result==HttpStatusCode.OK)&&(long)(await count.ExecuteScalarAsync())! ==1,"Webhook válido registra evento uma vez mesmo com reenvio concorrente");
+  }
+  const string professionalProduct="acfe6050-4387-41eb-85a0-43a3ebec8277";
+  const string businessProduct="acfe6050-4387-41eb-85a0-43a3ebec8278";
+  webhookConfig["Kiwify:Plans:professional:ProductId"]=professionalProduct;
+  webhookConfig["Kiwify:Plans:business:ProductId"]=businessProduct;
+  const string professionalWebhookToken="qa-separate-professional-webhook-token";
+  const string businessWebhookToken="qa-separate-business-webhook-token";
+  webhookConfig["Kiwify:Plans:professional:WebhookToken"]=professionalWebhookToken;
+  webhookConfig["Kiwify:Plans:business:WebhookToken"]=businessWebhookToken;
+  webhookConfig["Kiwify:Plans:professional:Checkout"]="https://pay.kiwify.com.br/qa";
+  trialUser.DefaultRequestHeaders.Remove("X-Orbe-Business");
+  trialUser.DefaultRequestHeaders.Add("X-Orbe-Business",personalTrial.GetProperty("slug").GetString());
+  var checkout=await Send(trialUser,HttpMethod.Post,"/api/v1/owner/kiwify-checkout",new{});
+  var checkoutUri=new Uri(checkout.GetProperty("url").GetString()!);
+  var tracking=Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(checkoutUri.Query)["s1"].ToString();
+  string Purchase(string kind,string status,string product=professionalProduct,string suffix="010",
+   string email="trialcase@example.test",bool tracked=true,string? checkoutReference=null,string? subscriptionSuffix=null,DateTimeOffset? accessUntil=null)=>JsonSerializer.Serialize(new{
+   order_id="9b1c2d3e-0000-4000-8000-000000000"+suffix,order_status=status,webhook_event_type=kind,
+   subscription_id="5f6e7d8c-0000-4000-8000-000000000"+(subscriptionSuffix??suffix),
+   Product=new{product_id=product},Subscription=new{customer_access=new{access_until=accessUntil??initialClock.AddDays(60)}},
+   Customer=new{email},TrackingParameters=tracked?new{s1=checkoutReference??tracking}:null
+  });
+  Task<HttpStatusCode> Signed(string body)=>Webhook(Convert.ToHexStringLower(System.Security.Cryptography.HMACSHA1.HashData(
+   System.Text.Encoding.UTF8.GetBytes(webhookToken),System.Text.Encoding.UTF8.GetBytes(body))),body);
+  Task<HttpStatusCode> Scoped(string body,string token)=>Webhook(Convert.ToHexStringLower(System.Security.Cryptography.HMACSHA1.HashData(
+   System.Text.Encoding.UTF8.GetBytes(token),System.Text.Encoding.UTF8.GetBytes(body))),body);
+  var scopedPro=Purchase("order_approved","paid",suffix:"019",tracked:false);
+  var scopedBusiness=Purchase("order_approved","paid",businessProduct,"020",tracked:false);
+  Check(await Scoped(scopedPro,professionalWebhookToken)==HttpStatusCode.OK&&
+   await Scoped(scopedBusiness,businessWebhookToken)==HttpStatusCode.OK,
+   "URL compartilhada também valida os dois tokens e identifica o produto");
+  var mismatched=Purchase("order_approved","paid",businessProduct,"021",tracked:false);
+  await Scoped(mismatched,professionalWebhookToken);
+  await using(var inspect=new NpgsqlConnection(connection)){
+   await inspect.OpenAsync();
+   await using var stored=new NpgsqlCommand("""
+    SELECT count(*) FROM "KiwifyWebhookEvents" WHERE "OrderId"='9b1c2d3e-0000-4000-8000-000000000021'
+    """,inspect);
+   Check((long)(await stored.ExecuteScalarAsync())! ==0,"Token Profissional não registra evento do produto Empresas");
+  }
+  Check(await Signed(Purchase("order_approved","paid",businessProduct,"011"))==HttpStatusCode.OK&&
+   !(await Get(trialUser,"/api/v1/team/access")).GetProperty("paid").GetBoolean(),"Produto Empresas não ativa checkout Profissional mesmo com a referência correta");
+  Check(await Signed(Purchase("order_approved","paid"))==HttpStatusCode.OK&&
+   (await Get(trialUser,"/api/v1/team/access")).GetProperty("paid").GetBoolean(),"Compra do produto correto libera assinatura sem ID de plano");
+  Check(await Signed(Purchase("order_refunded","refunded"))==HttpStatusCode.OK&&
+   !(await Get(trialUser,"/api/v1/team/access")).GetProperty("paid").GetBoolean(),"Reembolso remove o acesso pago preservando o teste");
+  webhookConfig["Kiwify:RecoveryKey"]="synthetic-kiwify-recovery-key-of-at-least-32-characters";
+  const string purchaseEmail="checkout-only@example.test";
+  Check(await Signed(Purchase("order_approved","paid",suffix:"012",email:purchaseEmail,tracked:false))==HttpStatusCode.OK,
+   "Pagamento avulso válido fica disponível para confirmação");
+  const string recoveryPath="/api/v1/kiwify-recovery";
+  await Send(trialUser,HttpMethod.Post,recoveryPath+"/request",new{email=purchaseEmail,plan="professional"});
+  var recoveryMail=factory.Mail.Items.Last(x=>x.Subject=="Confirme o vínculo da sua compra no Orbe");
+  Check(recoveryMail.To==purchaseEmail,"Recuperação envia a confirmação ao e-mail do pagamento");
+  var purchasedLink=new Uri(recoveryMail.Body.Split(' ').Last());
+  var recoveryToken=Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(purchasedLink.Query)["token"].ToString();
+  await Send(owner,HttpMethod.Post,recoveryPath+"/confirm",new{token=recoveryToken},400);
+  Check(!(await Get(trialUser,"/api/v1/team/access")).GetProperty("paid").GetBoolean(),"Conta diferente não pode usar o link e o acesso aguarda confirmação");
+  await Send(trialUser,HttpMethod.Post,recoveryPath+"/confirm",new{token=recoveryToken});
+  await Send(trialUser,HttpMethod.Post,recoveryPath+"/confirm",new{token=recoveryToken},409);
+  Check((await Get(trialUser,"/api/v1/team/access")).GetProperty("paid").GetBoolean(),"Vínculo confirmado libera a assinatura uma vez, mesmo com e-mails diferentes");
+  using var directBusinessBuyer=await Client("directbusiness");
+  const string companyPurchaseEmail="checkout-company@example.test";
+  await Signed(Purchase("order_approved","paid",businessProduct,"013",companyPurchaseEmail,false));
+  await Send(directBusinessBuyer,HttpMethod.Post,recoveryPath+"/request",new{email=companyPurchaseEmail,plan="business"});
+  var companyMail=factory.Mail.Items.Last(x=>x.To==companyPurchaseEmail);
+  var companyLink=new Uri(companyMail.Body.Split(' ').Last());
+  var companyToken=Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(companyLink.Query)["token"].ToString();
+  await Send(directBusinessBuyer,HttpMethod.Post,recoveryPath+"/confirm",new{token=companyToken},400);
+  var directCompany=await Send(directBusinessBuyer,HttpMethod.Post,recoveryPath+"/confirm",new{token=companyToken,companyName="Empresa recuperada QA"});
+  directBusinessBuyer.DefaultRequestHeaders.Add("X-Orbe-Business",directCompany.GetProperty("slug").GetString());
+  var directAccess=await Get(directBusinessBuyer,"/api/v1/team/access");
+  Check(directAccess.GetProperty("paid").GetBoolean()&&directAccess.GetProperty("agendaLimit").GetInt32()==5&&
+   (await Get(directBusinessBuyer,"/api/v1/team/employees")).EnumerateArray().All(x=>!x.GetProperty("enabled").GetBoolean()),
+   "Compra Empresas recuperada provisiona empresa sem avaliação prévia nem vaga consumida pelo administrador");
+  webhookConfig["Kiwify:Plans:business:Checkout"]="https://pay.kiwify.com.br/qa-business";
+  const string directPath="/api/v1/kiwify-direct";
+  async Task<string> StartDirect(HttpClient buyer,string plan){
+   var result=await Send(buyer,HttpMethod.Post,directPath+"/checkout",new{plan});
+   return Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(new Uri(result.GetProperty("url").GetString()!).Query)["s1"].ToString();
+  }
+  using var payingPro=await Client("directpro");
+  var proRef=await StartDirect(payingPro,"professional");
+  Check(await StartDirect(payingPro,"professional")==proRef&&
+   (await Get(payingPro,"/api/v1/businesses/mine")).GetArrayLength()==0,
+   "Checkout direto Profissional reaproveita a referência e aguarda aprovação para criar a agenda");
+  await Signed(Purchase("order_approved","paid",suffix:"014",email:"directpro@example.test",checkoutReference:proRef));
+  var proState=await Get(payingPro,directPath+"/professional");
+  payingPro.DefaultRequestHeaders.Add("X-Orbe-Business",proState.GetProperty("workspace").GetString());
+  Check((await Get(payingPro,"/api/v1/team/access")).GetProperty("paid").GetBoolean()&&
+   (await Get(payingPro,"/api/v1/team/employees")).EnumerateArray().Single().GetProperty("enabled").GetBoolean(),
+   "Aprovação direta cria agenda pessoal ativa sem iniciar avaliação");
+  factory.Clock.Now=initialClock.AddDays(60);
+  await Signed(Purchase("subscription_late","waiting_payment",suffix:"022",tracked:false,subscriptionSuffix:"014"));
+  using var latePro=await Login("directpro@example.test");
+  latePro.DefaultRequestHeaders.Add("X-Orbe-Business",proState.GetProperty("workspace").GetString());
+  var grace=await Get(latePro,"/api/v1/team/access");
+  Check(grace.GetProperty("paid").GetBoolean()&&grace.GetProperty("renewalGraceUntil").GetDateTimeOffset()==initialClock.AddDays(65),
+   "Atraso distingue os cinco dias de tolerância do período pago");
+  factory.Clock.Now=initialClock.AddDays(65);
+  using(var expiredPro=await Login("directpro@example.test")){
+   expiredPro.DefaultRequestHeaders.Add("X-Orbe-Business",proState.GetProperty("workspace").GetString());
+   Check((await Get(expiredPro,"/api/v1/team/access")).GetProperty("expired").GetBoolean(),"O acesso encerra no fim da tolerância de renovação");
+   await Signed(Purchase("subscription_renewed","paid",suffix:"023",tracked:false,subscriptionSuffix:"014",accessUntil:initialClock.AddDays(90)));
+   var renewed=await Get(expiredPro,"/api/v1/team/access");
+   Check(renewed.GetProperty("paid").GetBoolean()&&renewed.GetProperty("renewalGraceUntil").ValueKind==JsonValueKind.Null,
+    "Renovação aprovada restaura acesso e remove aviso de atraso");
+  }
+  factory.Clock.Now=initialClock;
+  using var payingCompany=await Client("directcompany");
+  var companyRef=await StartDirect(payingCompany,"business");
+  await Send(payingCompany,HttpMethod.Post,directPath+"/company",new{companyName="Empresa direta QA"},409);
+  await Signed(Purchase("order_approved","paid",businessProduct,"015","directcompany@example.test",checkoutReference:companyRef));
+  Check((await Get(payingCompany,directPath+"/business")).GetProperty("pendingCompany").GetBoolean()&&
+   (await Get(payingCompany,"/api/v1/businesses/mine")).GetArrayLength()==0,
+   "Empresas confirmado fica aguardando nome sem provisionar empresa antecipadamente");
+  var activatedCompany=await Send(payingCompany,HttpMethod.Post,directPath+"/company",new{companyName="Empresa direta QA"});
+  payingCompany.DefaultRequestHeaders.Add("X-Orbe-Business",activatedCompany.GetProperty("workspace").GetString());
+  Check((await Get(payingCompany,"/api/v1/team/access")).GetProperty("paid").GetBoolean()&&
+   (await Get(payingCompany,"/api/v1/team/employees")).EnumerateArray().All(x=>!x.GetProperty("enabled").GetBoolean()),
+   "Empresa criada após o pagamento recebe acesso sem ocupar vaga de agenda do administrador");
+  using var existingCompanyBuyer=await Client("existingcompany");
+  await Send(owner,HttpMethod.Post,"/api/v1/platform/businesses",new{name="Empresa anterior QA",slug="existing-company-qa",ownerUsername="existingcompany@example.test"});
+  var companyChoicesPath=directPath+"/business/companies";
+  var firstCompanyChoice=(await Get(existingCompanyBuyer,companyChoicesPath)).EnumerateArray().Single();
+  var targetCompanyId=firstCompanyChoice.GetProperty("id").GetInt32();
+  await Send(owner,HttpMethod.Post,"/api/v1/platform/businesses",new{name="Outra empresa QA",slug="second-existing-company-qa",ownerUsername="existingcompany@example.test"});
+  Check((await Get(existingCompanyBuyer,companyChoicesPath)).GetArrayLength()==2,"Contratação lista somente as empresas administradas pela conta");
+  using(var inCompany=await Login("existingcompany@example.test")){
+   inCompany.DefaultRequestHeaders.Add("X-Orbe-Business","existing-company-qa");
+   var existingEmployee=Id((await Get(inCompany,"/api/v1/team/employees")).EnumerateArray().Single());
+   var savedAppointment=await Send(inCompany,HttpMethod.Post,"/api/v1/team/appointments",new{employeeId=existingEmployee,title="Histórico da empresa anterior",start=At(10),end=At(10,30),expectedCents=5000});
+   var trackedCompanyRef=await StartDirect(existingCompanyBuyer,"business");
+   await Send(existingCompanyBuyer,HttpMethod.Post,directPath+"/company",new{companyId=targetCompanyId},409);
+   await Signed(Purchase("order_approved","paid",businessProduct,"024","existingcompany@example.test",checkoutReference:trackedCompanyRef));
+   await Send(existingCompanyBuyer,HttpMethod.Post,directPath+"/company",new{companyId},403);
+   await Send(existingCompanyBuyer,HttpMethod.Post,directPath+"/company",new{companyName="Não criar duplicata"},400);
+   var selectedCompany=await Send(existingCompanyBuyer,HttpMethod.Post,directPath+"/company",new{companyId=targetCompanyId});
+   var existingCompanyAccess=await Get(inCompany,"/api/v1/team/access");
+   Check(selectedCompany.GetProperty("workspace").GetString()=="existing-company-qa"&&existingCompanyAccess.GetProperty("paid").GetBoolean()&&
+    existingCompanyAccess.GetProperty("agendaLimit").GetInt32()==5&&
+    Id(await Get(inCompany,"/api/v1/team/appointments/"+Id(savedAppointment)))==Id(savedAppointment)&&
+    (await Get(existingCompanyBuyer,"/api/v1/businesses/mine")).GetArrayLength()==2,
+    "Empresa existente recebe assinatura no mesmo endereço, sem duplicar equipe nem histórico");
+  }
+  var directoryStudio=(await Get(owner,"/api/v1/platform/businesses")).EnumerateArray().Single(x=>x.GetProperty("slug").GetString()=="studio-qa");
+  var directoryPath=$"/api/v1/platform/businesses/{directoryStudio.GetProperty("id").GetInt32()}/visibility";
+  var categoryChange=new{version=directoryStudio.GetProperty("version"),listed=true,independent=true};
+  await Send(trialBuyer,HttpMethod.Put,directoryPath,categoryChange,403);
+  var independentStudio=await Send(owner,HttpMethod.Put,directoryPath,categoryChange);
+  var professionals=await Get(anonymous,"/api/v1/public/businesses?kind=professionals&q=studio-qa");
+  Check(professionals.EnumerateArray().Any(x=>x.GetProperty("employeeId").GetString()==Id(destination))&&
+   (await Get(anonymous,"/api/v1/public/businesses?kind=companies&q=studio-qa")).GetArrayLength()==0,
+   "Busca separa autônomos de empresas e entrega o profissional para a reserva");
+  await Send(owner,HttpMethod.Put,directoryPath,new{version=independentStudio.GetProperty("version"),listed=false});
+  Check((await Get(anonymous,"/api/v1/public/businesses?kind=professionals&q=studio-qa")).GetArrayLength()==0,
+   "Busca de autônomos preserva a privacidade de espaços ocultos");
   Console.WriteLine($"{checks} verificações HTTP/PostgreSQL passaram com dados exclusivamente sintéticos.");
  }
 }
@@ -348,7 +832,7 @@ internal sealed class OrbeFactory(string connection,int authLimit=1000):WebAppli
  {
   builder.UseEnvironment("Testing");
   builder.UseContentRoot(Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"../../../../../src/Orbe.Server")));
-  builder.ConfigureAppConfiguration((_,c)=>c.AddInMemoryCollection(new Dictionary<string,string?>{{"ConnectionStrings:Orbe",connection},{"Owner:Email","owner@example.test"},{"Owner:Password","SyntheticPassword123"},{"PublicUrl","http://localhost"},{"Email:PublicUrl","https://agendaorbe.com.br"},{"Limits:AuthPerMinute",authLimit.ToString()},{"Limits:GlobalPerMinute","1000"}}));
+  builder.ConfigureAppConfiguration((_,c)=>c.AddInMemoryCollection(new Dictionary<string,string?>{{"ConnectionStrings:Orbe",connection},{"Owner:Email","owner@example.test"},{"Owner:Password","SyntheticPassword123"},{"PublicUrl","http://localhost"},{"Email:PublicUrl","https://agendaorbe.com.br"},{"Limits:AuthPerMinute",authLimit.ToString()},{"Limits:GlobalPerMinute","1000"},{"Trials:Enabled","true"}}));
   builder.ConfigureServices(s=>{s.RemoveAll<TimeProvider>();s.AddSingleton<TimeProvider>(Clock);s.RemoveAll<IEmailDelivery>();s.AddSingleton<IEmailDelivery>(Mail);s.RemoveAll<IConnectionProbe>();s.AddSingleton<IConnectionProbe>(Probe);});
  }
 }

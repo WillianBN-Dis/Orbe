@@ -48,6 +48,17 @@ internal sealed class CloudFormPage:ContentPage
 }
 internal static partial class AccountPages
 {
+ internal static async Task<bool> ConfirmAppointmentDeletion(Page page,CloudApi api,string id)
+ {
+  var path="team/appointments/"+Uri.EscapeDataString(id);
+  var preview=await api.Get<CloudDeletionPreview>(path+"/deletion-preview");
+  var lines=new List<string>{$"{preview.Title}\n{preview.EntryCount} lançamento(s) e {preview.NotificationCount} aviso(s) vinculados serão excluídos."};
+  lines.AddRange(preview.Entries.Take(6).Select(x=>$"{x.Date:dd/MM/yyyy} · {x.Description} · {Finance.Currency(x.Cents)}"));
+  if(preview.EntryCount>6)lines.Add($"Mais {preview.EntryCount-6} lançamento(s) vinculado(s).");
+  if(!await page.DisplayAlertAsync("Excluir agendamento?",string.Join("\n",lines),"Excluir","Manter"))return false;
+  await api.Delete(path,new{preview.Version,preview.ImpactVersion});
+  return true;
+ }
  internal static Page Connection(CloudApi api)
  {
   var page=new CloudFormPage(api,"Conexão central do Orbe");var address=Input("Endereço HTTPS",api.BaseUrl);address.MaxLength=512;

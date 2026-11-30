@@ -9,9 +9,12 @@ public sealed record CloudProfile(string Id,string FullName,string Email,string?
 {public bool Owner=>Roles.Contains("Owner");public bool Team=>Owner||Roles.Contains("Staff");}
 public sealed record CloudSession(string AccessToken,DateTimeOffset ExpiresAt,CloudProfile Profile);
 public sealed record CloudInfo(string Name,bool PublicBookingOpen,string TimeZoneId,int CancellationHours,bool EmailReady);
+public sealed record CloudWorkspaceAccess(DateTimeOffset? TrialUntil,bool Paid,DateTimeOffset? PaidUntil,DateTimeOffset? RenewalGraceUntil,bool Expired,bool Complimentary,bool ComplimentaryActive);
 public sealed record CloudEmployee(string Id,string DisplayName,bool Enabled,Guid Version){public string Caption=>DisplayName+(Enabled?"":" · inativo");}
-public sealed record CloudItem(string Id,string? EmployeeId,string? ClientId,string? ServiceId,string Title,string Kind,string Status,DateTimeOffset Start,DateTimeOffset End,string? LegacyClient,string? ClientName,string? Notes,long ExpectedCents,int DurationMinutes,Guid Version,bool PriceFrom=false);
+public sealed record CloudItem(string Id,string? EmployeeId,string? ClientId,string? ServiceId,string Title,string Kind,string Status,DateTimeOffset Start,DateTimeOffset End,string? LegacyClient,string? ClientName,string? Notes,long ExpectedCents,int DurationMinutes,Guid Version,bool PriceFrom=false,string? ClientCardId=null,string? ManualClientPhone=null);
 public sealed record CloudMoney(string Id,string? EmployeeId,string? AppointmentId,string Description,string Kind,DateOnly Date,long Cents,Guid Version,bool Automatic=false);
+public sealed record CloudDeletionEntry(string Description,DateOnly Date,long Cents);
+public sealed record CloudDeletionPreview(string Title,Guid Version,string ImpactVersion,int EntryCount,CloudDeletionEntry[] Entries,int NotificationCount);
 public sealed record CloudBirthday(string ClientId,string Name,int Month,int Day)
 {public DateOnly ForYear(int year)=>new(year,Month,Math.Min(Day,DateTime.DaysInMonth(year,Month)));}
 public sealed record CloudNotice(Guid Id,string AppointmentId,string Kind,DateTimeOffset OccurrenceStart,DateTimeOffset DeliverAt,DateTimeOffset? ReadAt,string Subject,string? Person,string? ClientPhone=null,string? EmployeeId=null,string? Business=null,bool PriceAdvice=false,long? StartingPriceCents=null,string? ProfessionalName=null,string? ProfessionalPhone=null,string? TimeZoneId=null);
@@ -21,6 +24,7 @@ public sealed class CloudApi:IDisposable
 {
  public const string DefaultUrl="https://orbe.discloud.dev";
  private readonly HttpClient http;
+ private readonly bool ownsClient=true;
  private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
  public string BaseUrl {get;}
  public string? AccessToken {get;set;}
@@ -31,6 +35,11 @@ public sealed class CloudApi:IDisposable
   if(!Uri.TryCreate(url.Trim().TrimEnd('/')+"/",UriKind.Absolute,out var uri)||uri.AbsolutePath!="/"||uri.Query.Length>0||uri.Fragment.Length>0||uri.UserInfo.Length>0||!(uri.Scheme=="https"||uri.Scheme=="http"&&(uri.IsLoopback||uri.Host=="localhost")))throw new ArgumentException("Informe o endereço HTTPS do servidor Orbe, sem caminhos ou credenciais. HTTP é permitido somente em localhost para testes.");
   BaseUrl=uri.AbsoluteUri.TrimEnd('/');http=handler is null?new(new HttpClientHandler{AllowAutoRedirect=false}):new(handler);http.BaseAddress=uri;http.Timeout=TimeSpan.FromSeconds(25);
  }
+ private CloudApi(CloudApi source,string business)
+ {
+  http=source.http;ownsClient=false;BaseUrl=source.BaseUrl;AccessToken=source.AccessToken;Business=business;
+ }
+ public CloudApi InBusiness(string business)=>new(this,business);
  private async Task<T> Send<T>(HttpMethod method,string path,object? body=null)
  {
   using var request=new HttpRequestMessage(method,"api/v1/"+path.TrimStart('/'));
@@ -43,7 +52,7 @@ public sealed class CloudApi:IDisposable
    if(!response.IsSuccessStatusCode)
    {
     var message=response.StatusCode switch{HttpStatusCode.Unauthorized=>"Sua sessão terminou ou o usuário e a senha estão incorretos. Entre novamente.",HttpStatusCode.Forbidden=>"Sua conta não permite esta ação. Confira também a confirmação do e-mail.",HttpStatusCode.TooManyRequests=>"Muitas tentativas. Aguarde um pouco antes de continuar.",_=>"Não foi possível concluir. Atualize os dados antes de tentar novamente."};
-    if(response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Conflict or HttpStatusCode.ServiceUnavailable or HttpStatusCode.NotFound)
+    if(response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Forbidden or HttpStatusCode.Conflict or HttpStatusCode.ServiceUnavailable or HttpStatusCode.NotFound)
     {try{var error=await response.Content.ReadFromJsonAsync<JsonElement>(Json);if(error.TryGetProperty("message",out var text)&&text.ValueKind==JsonValueKind.String&&text.GetString() is {Length:>0 and <700} detail)message=detail;}catch(JsonException){}}
     throw new CloudException(message,response.StatusCode);
    }
@@ -63,7 +72,7 @@ public sealed class CloudApi:IDisposable
  public DateTime Local(DateTimeOffset instant)=>TimeZoneInfo.ConvertTime(instant,BusinessZone).DateTime;
  public DateTimeOffset Instant(DateTime local)
  {local=DateTime.SpecifyKind(local,DateTimeKind.Unspecified);if(BusinessZone.IsInvalidTime(local)||BusinessZone.IsAmbiguousTime(local))throw new ArgumentException("O horário é inválido ou ambíguo no fuso do estabelecimento.");return new(TimeZoneInfo.ConvertTimeToUtc(local,BusinessZone));}
- public void Dispose()=>http.Dispose();
+ public void Dispose(){if(ownsClient)http.Dispose();}
 }
 public interface IAgendaRepository
 {
@@ -76,9 +85,12 @@ public interface IAgendaRepository
 }
 public sealed class CloudAgendaRepository(CloudApi api,string? employeeId):IAgendaRepository
 {
+ private sealed record AppointmentSlot(DateTimeOffset Start,DateTimeOffset End);
+ private sealed record AppointmentSuggestion(AppointmentSlot? Slot);
+
  public string? EmployeeId {get;set;}=employeeId;
  private string Scope=>EmployeeId is null?"":"&employeeId="+Uri.EscapeDataString(EmployeeId);
- private static RowSnapshot Snapshot(string id,Guid version,string? clientId=null)=>new([JsonSerializer.SerializeToElement(id)],[JsonSerializer.SerializeToElement(version),JsonSerializer.SerializeToElement(clientId)]);
+ private static RowSnapshot Snapshot(string id,Guid version,string? clientId=null,string? clientCardId=null)=>new([JsonSerializer.SerializeToElement(id)],[JsonSerializer.SerializeToElement(version),JsonSerializer.SerializeToElement(clientId),JsonSerializer.SerializeToElement(clientCardId)]);
  private static Guid Version(RowSnapshot snapshot)=>snapshot.Valores[0].GetGuid();
  private async Task<List<T>> Pages<T>(string path)
  {var all=new List<T>();for(int offset=0;;offset+=200){var page=await api.Get<T[]>(path+"?offset="+offset+Scope);all.AddRange(page);if(page.Length<200)return all;}}
@@ -88,15 +100,22 @@ public sealed class CloudAgendaRepository(CloudApi api,string? employeeId):IAgen
   var row=(await Pages<CloudItem>("team/appointments")).FirstOrDefault(x=>x.Id==id&&x.Status=="Pending");
   return row is null?null:ToAppointment(row);
  }
- private Stored<Appointment> ToAppointment(CloudItem x)=>new(new(x.Id,x.Title,Enum.Parse<EventKind>(x.Kind),api.Local(x.Start),api.Local(x.End),x.ClientName??x.LegacyClient,x.Notes,x.ExpectedCents,x.PriceFrom),Snapshot(x.Id,x.Version,x.ClientId));
+ private Stored<Appointment> ToAppointment(CloudItem x)=>new(new Appointment(x.Id,x.Title,Enum.Parse<EventKind>(x.Kind),api.Local(x.Start),api.Local(x.End),x.ClientName??x.LegacyClient,x.Notes,x.ExpectedCents,x.PriceFrom)
+ {ManualClientPhone=x.ManualClientPhone},Snapshot(x.Id,x.Version,x.ClientId,x.ClientCardId));
+ public async Task<(DateTime Start,DateTime End)?> SuggestAppointment(DateOnly from,int durationMinutes)
+ {
+  var suggestion=await api.Get<AppointmentSuggestion>(FormattableString.Invariant($"team/appointments/suggestion?durationMinutes={durationMinutes}&from={from:yyyy-MM-dd}")+Scope);
+  return suggestion.Slot is {} slot?(api.Local(slot.Start),api.Local(slot.End)):null;
+ }
  public async Task<IReadOnlyList<Stored<MoneyEntry>>> Entries()=> (await Pages<CloudMoney>("team/entries")).Select(x=>new Stored<MoneyEntry>(new(x.Id,x.Description,Enum.Parse<EntryKind>(x.Kind),x.Date,x.Cents,x.AppointmentId,x.Automatic),Snapshot(x.Id,x.Version))).ToArray();
- public async Task Save(Appointment item,RowSnapshot? original=null)
+ public Task Save(Appointment item,RowSnapshot? original=null)=>Save(item,original,null);
+ public async Task Save(Appointment item,RowSnapshot? original,string? clientCardId,string? serviceId=null)
  {
   item.Validate();if(EmployeeId is null)throw new ArgumentException("Selecione um profissional para salvar o agendamento.");
   if(item.Kind==EventKind.Atendimento)
   {
    var clientId=original is {Valores.Length:>1}&&original.Valores[1].ValueKind==JsonValueKind.String?original.Valores[1].GetString():null;
-   var body=new{id=item.Id,employeeId=EmployeeId,item.Title,start=api.Instant(item.Start),end=api.Instant(item.End),clientId,legacyClient=item.Client,item.Notes,item.ExpectedCents,item.PriceFrom,version=original is null?(Guid?)null:Version(original)};
+   var body=new{id=item.Id,employeeId=EmployeeId,item.Title,start=api.Instant(item.Start),end=api.Instant(item.End),clientId,clientCardId,serviceId,legacyClient=item.Client,item.ManualClientPhone,updateManualClientPhone=true,item.Notes,item.ExpectedCents,item.PriceFrom,version=original is null?(Guid?)null:Version(original)};
    if(original is null)await api.Post<JsonElement>("team/appointments",body);else await api.Put<JsonElement>("team/appointments/"+Uri.EscapeDataString(item.Id),body);
   }
   else

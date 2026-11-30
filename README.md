@@ -4,6 +4,14 @@
 
 <p align="center"><img src="assets/orbe-icon.png" width="128" alt="Ícone Orbe" /></p>
 
+## Versão 2.1.0
+
+O Orbe reúne agenda profissional individual, equipe e financeiro. O site mostra os planos Cliente, Orbe Profissional e Orbe Empresas e permite iniciar uma assinatura ou vincular uma compra feita na Kiwify.
+
+Os aplicativos Windows e Android incluem a nova tela Conta, fichas de clientes, agendamentos manuais e em série com serviço do catálogo ou avulso e indicadores do calendário por dia, mês e ano. Cada profissional pode definir a pausa entre atendimentos e os prazos para cancelar ou remarcar.
+
+[Instalador Windows e APK Android](https://github.com/WillianBN-Dis/Orbe/releases/tag/v2.1.0) · [Validação da versão](docs/VALIDACAO-2.1.0.md)
+
 ## Versão 2.0.13
 
 O aplicativo Android oficial passa a incluir notificações via Firebase Cloud Messaging para contas profissionais e administrativas. Permita as notificações ao entrar no app. O APK preserva a assinatura da 2.0.12 e tem código Android 20029. O Orbe Teste continua como um aplicativo separado para validar mudanças de ícone e texto antes de lançá-las. [Validação e hashes](docs/VALIDACAO-2.0.13.md).
@@ -30,11 +38,11 @@ A versão 2 centraliza contas, agenda e financeiro na Discloud e funciona com o 
 
 **E-mail ativado em 08/11/2026:** clientes confirmam o cadastro pelo link enviado por e-mail. A recuperação de senha e o reenvio da confirmação estão disponíveis no site. Cadastros anteriores ainda não confirmados precisam solicitar a confirmação no login. As reservas continuam sujeitas às jornadas e regras configuradas pela administração.
 
-- [Site de testes](https://agendaorbe.com.br) · [Administração](https://agendaorbe.com.br/equipe)
+- [Site do Orbe](https://agendaorbe.com.br) · [Administração](https://agendaorbe.com.br/equipe)
 - [Versões e downloads](https://github.com/WillianBN-Dis/Orbe/releases)
-- Downloads atuais 2.0.13: [Windows](https://github.com/WillianBN-Dis/Orbe/releases/download/v2.0.13/Orbe-Setup-2.0.13.exe) · [Android](https://github.com/WillianBN-Dis/Orbe/releases/download/v2.0.13/Orbe-2.0.13.apk). Android atual: build 20029, sem configurar servidor no login. A conexão fica somente em Conta para o administrador e é compartilhada por todos os dispositivos. O endereço inicial de descoberta precisa continuar acessível; a troca de endereço não migra o banco.
+- Downloads 2.1.0 · [Windows](https://github.com/WillianBN-Dis/Orbe/releases/download/v2.1.0/Orbe-Setup-2.1.0.exe) · [Android](https://github.com/WillianBN-Dis/Orbe/releases/download/v2.1.0/Orbe-2.1.0.apk). Código interno Android 20107. A administração global configura o endereço compartilhado do servidor em Conta.
 - [Primeiros passos](docs/PRIMEIROS-PASSOS.md) · [Operação e backups](deploy/discloud/README.md)
-- Android: **Atualizar aplicativo** no login e em Conta, a partir do **2.0.0 ajuste 1**. A versão atual é 2.0.13. [Como atualizar e publicar ajustes](docs/ATUALIZACOES-ANDROID.md).
+- A opção **Atualizar aplicativo** aponta para o canal oficial. [Como atualizar e publicar ajustes](docs/ATUALIZACOES-ANDROID.md).
 
 ## Agenda, equipe e financeiro
 

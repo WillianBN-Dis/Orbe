@@ -6,9 +6,21 @@ public enum EventKind { Atendimento, Compromisso, Folga, Outro }
 public enum EntryKind { Receita, Despesa }
 public enum Period { Dia, Mes, Ano }
 
+internal static class CalendarPeriod
+{
+    internal static (DateOnly Start, DateOnly End) Bounds(DateOnly selected, Period period)
+    {
+        var start = period switch { Period.Dia => selected, Period.Mes => new(selected.Year, selected.Month, 1), _ => new DateOnly(selected.Year, 1, 1) };
+        var end = period switch { Period.Dia => start.AddDays(1), Period.Mes => start.AddMonths(1), _ => start.AddYears(1) };
+        return (start, end);
+    }
+}
+
 public sealed record Appointment(string Id, string Title, EventKind Kind, DateTime Start, DateTime End,
     string? Client, string? Notes, long ExpectedCents, bool PriceFrom = false)
 {
+    public string? ManualClientPhone { get; init; }
+
     public void Validate()
     {
         if (string.IsNullOrWhiteSpace(Title)) throw new ArgumentException("Informe o título do agendamento.");
@@ -16,8 +28,22 @@ public sealed record Appointment(string Id, string Title, EventKind Kind, DateTi
         if (ExpectedCents < 0) throw new ArgumentException("O valor previsto não pode ser negativo.");
         if (!Enum.IsDefined(Kind)) throw new ArgumentException("Tipo de agendamento inválido.");
     }
-    public bool Intersects(DateOnly date) => Start < date.AddDays(1).ToDateTime(TimeOnly.MinValue)
-        && End > date.ToDateTime(TimeOnly.MinValue);
+    public bool Intersects(DateOnly date) => Intersects(date.ToDateTime(TimeOnly.MinValue), date.AddDays(1).ToDateTime(TimeOnly.MinValue));
+    internal bool Intersects(DateTime start, DateTime end) => Start < end && End > start;
+}
+
+public sealed record AgendaSummary(int Count, long ExpectedCents, long Profit)
+{
+    public static AgendaSummary Calculate(IEnumerable<Appointment> appointments, IEnumerable<MoneyEntry> entries,
+        DateOnly selected, Period period)
+    {
+        var (start, end) = CalendarPeriod.Bounds(selected, period);
+        var from = start.ToDateTime(TimeOnly.MinValue);
+        var until = end.ToDateTime(TimeOnly.MinValue);
+        var events = appointments.Where(a => a.Intersects(from, until)).ToArray();
+        var profit = Finance.Summarize(entries, selected, period).Profit;
+        return new(events.Length, events.Sum(a => a.ExpectedCents), profit);
+    }
 }
 
 public sealed record MoneyEntry(string Id, string Description, EntryKind Kind, DateOnly Date, long Cents, string? AppointmentId, bool Automatic=false)
@@ -51,8 +77,7 @@ public static class Finance
     }
     public static FinancialSummary Summarize(IEnumerable<MoneyEntry> entries, DateOnly selected, Period period)
     {
-        var start = period switch { Period.Dia => selected, Period.Mes => new(selected.Year, selected.Month, 1), _ => new DateOnly(selected.Year, 1, 1) };
-        var end = period switch { Period.Dia => start.AddDays(1), Period.Mes => start.AddMonths(1), _ => start.AddYears(1) };
+        var (start, end) = CalendarPeriod.Bounds(selected, period);
         var rows = entries.Where(e => e.Date >= start && e.Date < end).ToArray();
         var buckets = new List<FinancialBucket>();
         var count = period switch { Period.Dia => 1, Period.Mes => DateTime.DaysInMonth(start.Year, start.Month), _ => 12 };

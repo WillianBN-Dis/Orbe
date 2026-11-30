@@ -1,4 +1,4 @@
-param([string]$Version='2.0.13', [int]$VersionCode=20029, [string]$OutputName='', [string]$FirebaseConfig='')
+param([string]$Version='2.1.0', [int]$VersionCode=20107, [string]$OutputName='', [string]$FirebaseConfig='')
 $ErrorActionPreference='Stop'
 if($Version -notmatch '^\d+\.\d+\.\d+$' -or $VersionCode -lt 1){throw 'Informe versão semântica e código Android positivo.'}
 if(!$OutputName){$OutputName="Orbe-$Version-build$VersionCode.apk"}

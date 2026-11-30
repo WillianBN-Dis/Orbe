@@ -20,7 +20,7 @@ public sealed partial class DashboardPage
     var chosen=await DisplayActionSheetAsync("Qual profissional?","Voltar",null,labels);var index=Array.IndexOf(labels,chosen);if(index<0)return;
     destination=new CloudAgendaRepository(client,available[index].Id);
    }
-   await OpenAppointment(suggestedStart:start??Selected.ToDateTime(new TimeOnly(9,0)),bookingRepository:destination);
+   await OpenAppointment(suggestedStart:start,bookingRepository:destination);
   }finally{openingQuickAppointment=false;}
  }
  private sealed record DaySlot(Stored<Appointment> Item,double Start,double End,int Lane,int Lanes);

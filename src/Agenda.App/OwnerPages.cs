@@ -73,6 +73,11 @@ internal static partial class AccountPages
    Entry name=Input("Nome público",S(person,"displayName"));var enabled=new Switch{IsToggled=B(person,"enabled")};
    page.Fields.Add(Stack(14,Text(S(person,"userName"),23,Ink,true),Field("Nome exibido às clientes",name),Between(Text("Profissional ativo",13,Muted),enabled)));
    page.Fields.Add(Text("Desativar o acesso não cancela reservas existentes. Confira a agenda antes de reorganizar os atendimentos.",12,Muted));page.Fields.Add(Button("Salvar profissional",()=>page.Run(async()=>{await api.Put<JsonElement>("owner/employees/"+S(person,"id"),new{version=S(person,"version"),displayName=Required(name,"o nome"),enabled=enabled.IsToggled});await Back(page);}),primary:true));
+   page.Fields.Add(Button("Remover da empresa",()=>page.Run(async()=>{
+    if(!await page.DisplayAlertAsync("Remover da empresa?","A conta pessoal e os agendamentos da empresa serão preservados. A vaga ficará disponível.","Remover","Voltar"))return;
+    await api.Delete("owner/memberships/"+S(person,"id"),new{version=S(person,"version")});
+    await Back(page);
+   }),danger:true));
    if((api.Business is null or "orbe")&&S(person,"userName")!="WillianBN")page.Fields.Add(Button("Redefinir senha",async()=>await page.Navigation.PushAsync(ResetEmployee(api,S(person,"id")),false)));
   };return page;
  }
@@ -80,9 +85,9 @@ internal static partial class AccountPages
  {
   var page=new CloudFormPage(api,"Redefinir acesso");var password=Input("Nova senha");password.IsPassword=true;password.MaxLength=256;page.Fields.Add(Stack(18,Text("Defina uma nova senha",23,Ink,true),Field("Senha",password,"As sessões anteriores serão encerradas."),Button("Redefinir senha",()=>page.Run(async()=>{await api.Post<JsonElement>("owner/employees/"+id+"/password",new{password=Required(password,"a nova senha")});password.Text="";await Back(page);}),primary:true)));return page;
  }
- internal static Page Services(CloudApi api)
+ internal static Page Services(CloudApi api,string? initialEmployee=null)
  {
-  string? selectedEmployee=null;var page=new CloudFormPage(api,"Serviços"){ReloadOnReturn=true};page.Load=async()=>
+  string? selectedEmployee=initialEmployee;var page=new CloudFormPage(api,"Serviços"){ReloadOnReturn=true};page.Load=async()=>
   {
    var profile=await api.Me();var people=await api.Get<CloudEmployee[]>("team/employees");page.Fields.Clear();page.Fields.Add(Text(profile.Owner?"Serviços dos profissionais":"Meus serviços",24,Ink,true));
    if(people.Length==0){page.Fields.Add(Text("Cadastre um profissional na seção Equipe para começar.",14,Muted));return;}
@@ -130,6 +135,209 @@ internal static partial class AccountPages
   };return page;
  }
  private sealed record CloudCategory(string Id,string Name);
+ internal static Page PlatformDirectory(CloudApi api,Func<string,Task> open)
+ {
+  var page=new CloudFormPage(api,"Empresas"){ReloadOnReturn=true};
+  page.Load=async()=>{
+   var companies=await api.Get<DirectoryCompany[]>("platform/businesses");
+   var search=Input("Buscar empresa");
+   var list=Stack(10);
+   void Render()
+   {
+    list.Children.Clear();
+    var names=companies.Where(x=>x.Name.Contains(search.Text?.Trim()??"",StringComparison.OrdinalIgnoreCase));
+    foreach(var company in names)
+    {
+     var show=new Switch{IsToggled=company.ListedInDirectory};
+     SemanticProperties.SetDescription(show,"Mostrar "+company.Name+" na busca de empresas");
+     var version=company.Version;
+     list.Add(Card(Stack(8,Text(company.Name,17,Ink,true),Text("/"+company.Slug,13,Muted),
+      Button("Abrir empresa",()=>open(company.Slug)),
+      Button("Editar nome e endereço",async()=>await page.Navigation.PushAsync(EditDirectoryCompany(api,company with{Version=version}),false)),
+      Button("Consultar registros",async()=>await page.Navigation.PushAsync(CompanyRecords(api,company,open),false)),
+      Field("Mostrar na busca de empresas",show),Button("Salvar visibilidade",()=>page.Run(async()=>{
+       var saved=await api.Put<DirectorySaved>("platform/businesses/"+company.Id+"/visibility",new{version,listed=show.IsToggled});
+       version=saved.Version;
+       await page.DisplayAlertAsync("Empresas","Visibilidade atualizada.","OK");
+      })))));
+    }
+    if(list.Children.Count==0)list.Add(Text("Nenhuma empresa encontrada.",14,Muted));
+   }
+   search.TextChanged+=(_,_)=>Render();
+   Render();
+   page.Fields.Clear();
+   page.Fields.Add(Button("Cadastrar empresa",async()=>await page.Navigation.PushAsync(EditDirectoryCompany(api,null),false),primary:true));
+   page.Fields.Add(Button("Concessões profissionais",async()=>await page.Navigation.PushAsync(ComplimentaryAccess(api),false)));
+   page.Fields.Add(Stack(14,Field("Buscar empresa",search),list));
+  };
+  return page;
+ }
+ private sealed record DirectoryCompany(int Id,string Name,string Slug,bool ListedInDirectory,Guid Version);
+ private sealed record DirectorySaved(Guid Version,bool ListedInDirectory);
+ private static Page EditDirectoryCompany(CloudApi api,DirectoryCompany? company)
+ {
+  var page=new CloudFormPage(api,company is null?"Cadastrar empresa":"Editar empresa");
+  var name=Input("Nome",company?.Name);
+  var slug=Input("Endereço",company?.Slug);
+  var owner=Input("Usuário ou e-mail");
+  page.Fields.Add(Field("Nome da empresa",name));
+  page.Fields.Add(Field("Endereço público",slug));
+  if(company is null)page.Fields.Add(Field("Administrador com conta confirmada",owner));
+  page.SetActions("Salvar empresa",async()=>{
+   var title=Required(name,"o nome");
+   var address=Required(slug,"o endereço");
+   if(company is null)
+    await api.Post<JsonElement>("platform/businesses",new{name=title,slug=address,ownerUsername=Required(owner,"o administrador")});
+   else
+    await api.Put<JsonElement>("platform/businesses/"+company.Id,new{company.Version,name=title,slug=address});
+   await Back(page);
+  });
+  return page;
+ }
+ private sealed record CompanyRecord(string Id,string Name,string? EmployeeId,string? ClientId,string? ServiceId,
+  string? RecordId,string? ActorId,string? Fields,DateTimeOffset? OccurredAt);
+ private static Page CompanyRecords(CloudApi api,DirectoryCompany company,Func<string,Task> open)
+ {
+  var page=new CloudFormPage(api,"Registros da empresa"){ReloadOnReturn=true};
+  var scoped=api.InBusiness(company.Slug);
+  string[] kinds=["accounts","employees","services","clients","appointments","audit"];
+  var type=new Picker{ItemsSource=new[]{"Contas","Profissionais","Serviços","Fichas","Agendamentos","Histórico de alterações"},SelectedIndex=0};
+  var search=Input("Nome ou identificador");
+  var results=Stack(10);
+  var offset=0;
+  async Task Read()
+  {
+   var kind=kinds[type.SelectedIndex];
+   var path=$"platform/records/{kind}?businessId={company.Id}&offset={offset}&q={Uri.EscapeDataString(search.Text??"")}";
+   var records=await api.Get<CompanyRecord[]>(path);
+   results.Children.Clear();
+   foreach(var record in records.Take(50))
+   {
+    var card=Stack(8,Text(record.Name,16,Ink,true),Text(record.Id,12,Muted),
+     Button("Ver detalhes",async()=>{
+      var details=new[]{("Profissional",record.EmployeeId),("Conta",record.ClientId),("Serviço",record.ServiceId),
+       ("Registro",record.RecordId),("Autor",record.ActorId),("Campos",record.Fields),("Data",record.OccurredAt?.ToLocalTime().ToString("dd/MM/yyyy HH:mm"))}
+       .Where(x=>x.Item2 is not null).Select(x=>x.Item1+" · "+x.Item2);
+      await page.DisplayAlertAsync(record.Name,string.Join("\n",details.DefaultIfEmpty("Nenhum vínculo exibido.")),"OK");
+     }));
+    if(kind=="accounts")card.Add(Button("Editar conta",async()=>
+     await page.Navigation.PushAsync(EditPlatformAccount(api,company,record),false)));
+    if(kind=="employees")card.Add(Button("Configurar profissional",()=>page.Run(async()=>{
+     var data=await scoped.Get<JsonElement>("owner/employees");
+     var employee=data.EnumerateArray().SingleOrDefault(x=>S(x,"id")==record.Id);
+     if(employee.ValueKind==JsonValueKind.Undefined)throw new ArgumentException("Profissional indisponível. Atualize os registros.");
+     await page.Navigation.PushAsync(EditEmployee(scoped,employee),false);
+    })));
+    if(kind=="services")card.Add(Button("Abrir catálogo",async()=>
+     await page.Navigation.PushAsync(Services(scoped,record.EmployeeId),false)));
+    if(kind=="clients")card.Add(Button("Abrir ficha",()=>page.Run(async()=>{
+     await scoped.ConfigureZone();
+     await page.Navigation.PushAsync(ClientPages.Edit(scoped,record.EmployeeId,record.Id),false);
+    })));
+    if(kind=="appointments")card.Add(Button("Excluir agendamento",()=>page.Run(async()=>{
+     if(await ConfirmAppointmentDeletion(page,scoped,record.Id))await Read();
+    }),danger:true));
+    results.Add(Card(card));
+   }
+   if(records.Length==0)results.Add(Text("Nenhum registro encontrado.",14,Muted));
+   if(offset>0)results.Add(Button("Página anterior",()=>page.Run(async()=>{offset-=50;await Read();})));
+   if(records.Length>50)results.Add(Button("Próxima página",()=>page.Run(async()=>{offset+=50;await Read();})));
+  }
+  page.Fields.Add(Stack(12,Text(company.Name,19,Ink,true),Field("Tipo de registro",type),
+   Field("Busca",search),Button("Buscar",()=>page.Run(async()=>{offset=0;await Read();}),primary:true),
+   Button("Abrir equipe",async()=>await page.Navigation.PushAsync(Employees(scoped),false),quiet:true),
+   Button("Abrir gestão da empresa",()=>open(company.Slug)),results));
+  type.SelectedIndexChanged+=async(_,_)=>await page.Run(async()=>{offset=0;await Read();});
+  page.Load=Read;
+  return page;
+ }
+ private static Page EditPlatformAccount(CloudApi api,DirectoryCompany company,CompanyRecord record)
+ {
+  var page=new CloudFormPage(api,"Conta Orbe");
+  var path="platform/accounts/"+Uri.EscapeDataString(record.Id);
+  page.Load=async()=>{
+   var account=await api.Get<JsonElement>(path);
+   var email=S(account,"email");
+   page.Fields.Add(Text(email,16,Ink,true));
+   page.Fields.Add(Text(B(account,"emailConfirmed")?"E-mail confirmado":"E-mail aguardando confirmação",13,Muted));
+   if(B(account,"protectedAccount"))return;
+   var name=Input("Nome completo",S(account,"fullName"));
+   var active=new Switch{IsToggled=B(account,"active")};
+   page.Fields.Add(Field("Nome",name));
+   page.Fields.Add(Field("Conta ativa",active));
+   page.SetActions("Salvar conta",async()=>{
+    if(!active.IsToggled&&B(account,"active")&&!await page.DisplayAlertAsync("Desativar conta Orbe?",
+      "A pessoa perderá o acesso a todos os seus espaços e poderá ter a conta reativada depois.","Desativar","Voltar"))return;
+    await api.Put<JsonElement>(path+"?businessId="+company.Id,new{fullName=Required(name,"o nome"),active=active.IsToggled,version=S(account,"version")});
+    await Back(page);
+   });
+  };
+  return page;
+ }
+ private sealed record ComplimentaryGrant(int Id,string FullName,string? Email,bool Active,Guid Version);
+ private static Page ComplimentaryAccess(CloudApi api)
+ {
+  const string path="platform/complimentary-access";
+  var page=new CloudFormPage(api,"Concessões profissionais");
+  page.Load=async()=>{
+   var grants=await api.Get<ComplimentaryGrant[]>(path);
+   var username=Input("Usuário ou e-mail");
+   page.Fields.Clear();
+   page.Fields.Add(Card(Stack(12,Field("Conta confirmada",username),
+    Button("Conceder acesso gratuito",()=>page.Run(async()=>{
+     await api.Post<JsonElement>(path,new{username=Required(username,"o usuário ou e-mail")});
+     await page.Load!();
+    }),primary:true))));
+   var name=Input("Nome completo");
+   var email=Input("E-mail");email.Keyboard=Keyboard.Email;
+   page.Fields.Add(Card(Stack(12,Field("Nome da pessoa convidada",name),Field("E-mail",email),
+    Button("Enviar convite profissional",()=>page.Run(async()=>{
+     await api.Post<JsonElement>(path+"/invite",new{fullName=Required(name,"o nome"),email=Required(email,"o e-mail")});
+     await page.DisplayAlertAsync("Concessões profissionais","Convite enviado por e-mail.","OK");
+     await page.Load!();
+    })))));
+   foreach(var grant in grants)
+   {
+    var action=grant.Active?"Revogar":"Reativar";
+    page.Fields.Add(Card(Stack(10,Text(grant.FullName,17,Ink,true),Text(grant.Email??"",13,Muted),
+     Text(grant.Active?"Ativa":"Revogada",13,Muted),Button(action,()=>page.Run(async()=>{
+      if(!await page.DisplayAlertAsync(action+" concessão?",grant.FullName,action,"Voltar"))return;
+      await api.Put<JsonElement>(path+"/"+grant.Id,new{grant.Version,active=!grant.Active});
+      await page.Load!();
+     }),danger:grant.Active))));
+   }
+  };
+  return page;
+ }
+ internal static Page OnlineBooking(CloudApi api,string? employeeId)
+ {
+  var page=new CloudFormPage(api,"Reservas online");
+  var query=string.IsNullOrEmpty(employeeId)?"":"?employeeId="+Uri.EscapeDataString(employeeId);
+  page.Load=async()=>{
+   var data=await api.Get<JsonElement>("team/booking-rules"+query);
+   var availability=new Switch{IsToggled=B(data,"acceptsOnlineBookings")};
+   SemanticProperties.SetDescription(availability,"Disponível para receber agendamentos online");
+   var gap=Input("0",I(data,"appointmentGapMinutes").ToString());
+   var cancellation=Input("Usar regra padrão",SNumber(data,"cancellationNoticeHours"));
+   var reschedule=Input("Usar regra da empresa",SNumber(data,"rescheduleNoticeHours"));
+   foreach(var field in new[]{gap,cancellation,reschedule})field.Keyboard=Keyboard.Numeric;
+   page.Fields.Children.Clear();
+   page.Fields.Add(Card(Stack(16,Field("Receber novas reservas online",availability),
+    Field("Pausa entre atendimentos · minutos",gap,"Use 0 para deixar os horários consecutivos."),
+    Field("Antecedência para cancelar · horas",cancellation,"Deixe em branco para usar o prazo padrão do Orbe."),
+    Field("Antecedência para remarcar · horas",reschedule,"Deixe em branco para usar o prazo da empresa."))));
+   page.SetActions("Salvar regras",async()=>{
+    await api.Put<JsonElement>("team/booking-rules"+query,new{version=S(data,"version"),enabled=availability.IsToggled,
+     appointmentGapMinutes=Number(gap,"a pausa em minutos"),
+     cancellationNoticeHours=string.IsNullOrWhiteSpace(cancellation.Text)?(int?)null:Number(cancellation,"o prazo para cancelar"),
+     rescheduleNoticeHours=string.IsNullOrWhiteSpace(reschedule.Text)?(int?)null:Number(reschedule,"o prazo para remarcar")});
+    await Back(page);
+   });
+  };
+  return page;
+
+  static string? SNumber(JsonElement data,string name)=>data.TryGetProperty(name,out var value)&&value.ValueKind==JsonValueKind.Number?value.GetInt32().ToString():null;
+ }
  internal static Page Settings(CloudApi api)
  {
   var page=new CloudFormPage(api,"Regras e reservas online");page.Load=async()=>

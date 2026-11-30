@@ -28,6 +28,17 @@ var a = new Appointment("a", "Plantão", EventKind.Compromisso, new(2026, 10, 24
 a.Validate();
 Check(a.Intersects(day) && !a.Intersects(day.AddDays(1)), "Evento termina à meia-noite sem invadir próximo dia");
 Check((a with { End = new(2026, 10, 25, 1, 0, 0) }).Intersects(day.AddDays(1)), "Evento atravessa dias");
+Appointment[] agenda = [
+    a,
+    a with { Id = "b", Start = new(2026, 10, 31, 23, 0, 0), End = new(2026, 11, 1, 1, 0, 0), ExpectedCents = 30000 },
+    a with { Id = "c", Start = new(2026, 9, 1, 8, 0, 0), End = new(2026, 9, 1, 9, 0, 0), ExpectedCents = 40000 },
+    a with { Id = "d", Start = new(2025, 10, 24, 8, 0, 0), End = new(2025, 10, 24, 9, 0, 0), ExpectedCents = 80000 }
+];
+Check(AgendaSummary.Calculate(agenda, money, day, Period.Dia) == new AgendaSummary(1, 20000, 18000), "Indicadores da agenda limitados ao dia");
+Check(AgendaSummary.Calculate(agenda, money, day, Period.Mes) == new AgendaSummary(2, 50000, 28000), "Indicadores do mês contam cada evento uma vez");
+Check(AgendaSummary.Calculate(agenda, money, day, Period.Ano) == new AgendaSummary(3, 90000, 26000), "Indicadores do ano incluem meses diferentes");
+Check(AgendaSummary.Calculate(agenda, money, new(2026, 11, 1), Period.Mes) == new AgendaSummary(1, 30000, 0), "Navegação mensal inclui evento que atravessa a virada");
+Check(AgendaSummary.Calculate(agenda, money, day.AddYears(1), Period.Ano) == new AgendaSummary(0, 0, 0), "Período vazio limpa todos os indicadores");
 Reject(() => (a with { End = a.Start }).Validate(), "Horário inválido");
 Reject(() => new NexusClient("http://8.8.8.8:5080", "test"), "Rejeita servidor fora da rede privada");
 Reject(() => new NexusClient("http://192.168.1.2:5080/path", "test"), "Rejeita caminho na URL base");

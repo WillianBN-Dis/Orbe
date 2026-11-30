@@ -45,7 +45,7 @@ internal static class AndroidPush
   if(OperatingSystem.IsAndroidVersionAtLeast(26))manager?.CreateNotificationChannel(new NotificationChannel(Channel,"Agendamentos do Orbe",NotificationImportance.Default));
   return manager;
  }
- internal static void Show(string id,string message)
+ internal static void Show(string id,string? title,string? message)
  {
   var context=Android.App.Application.Context;
   var manager=CreateChannel();
@@ -54,9 +54,12 @@ internal static class AndroidPush
   var flags=PendingIntentFlags.UpdateCurrent;
   if(OperatingSystem.IsAndroidVersionAtLeast(23))flags|=PendingIntentFlags.Immutable;
   var launch=PendingIntent.GetActivity(context,0,intent,flags);
+  var body=string.IsNullOrWhiteSpace(message)?"Você tem um aviso no Orbe.":message;
   var notification=new AndroidX.Core.App.NotificationCompat.Builder(context,Channel)
-   .SetSmallIcon(global::Android.Resource.Drawable.IcDialogInfo)
-   .SetContentTitle("Orbe").SetContentText(message).SetContentIntent(launch).SetAutoCancel(true).Build();
+   .SetSmallIcon(Resource.Drawable.orbe_notification)
+   .SetContentTitle(string.IsNullOrWhiteSpace(title)?"Orbe":title).SetContentText(body)
+   .SetStyle(new AndroidX.Core.App.NotificationCompat.BigTextStyle().BigText(body))
+   .SetContentIntent(launch).SetAutoCancel(true).Build();
   manager?.Notify(id,0,notification);
  }
 }
@@ -74,7 +77,10 @@ public sealed class OrbeMessagingService:FirebaseMessagingService
  {
   if(message.Data.TryGetValue("orbe_notifications",out var route)&&route=="1"&&
    message.Data.TryGetValue("notice_id",out var id)&&Guid.TryParse(id,out _))
-   AndroidPush.Show(id,message.GetNotification()?.Body??"Você tem um aviso no Orbe.");
+  {
+   var notification=message.GetNotification();
+   AndroidPush.Show(id,notification?.Title,notification?.Body);
+  }
  }
 }
 #endif

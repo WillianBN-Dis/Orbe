@@ -283,6 +283,9 @@ namespace Orbe.Server.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<int?>("AgendaLimit")
+                        .HasColumnType("integer");
+
                     b.Property<string>("ApiBaseUrl")
                         .HasColumnType("text");
 
@@ -293,6 +296,12 @@ namespace Orbe.Server.Migrations
 
                     b.Property<int>("CancellationHours")
                         .HasColumnType("integer");
+
+                    b.Property<string>("ComplimentaryOwnerId")
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset?>("ComplimentaryRevokedAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<int>("HorizonDays")
                         .HasColumnType("integer");
@@ -308,8 +317,14 @@ namespace Orbe.Server.Migrations
                     b.Property<string>("InvitationCode")
                         .HasColumnType("text");
 
+                    b.Property<bool>("IndependentListing")
+                        .HasColumnType("boolean");
+
                     b.Property<int>("LeadMinutes")
                         .HasColumnType("integer");
+
+                    b.Property<bool>("ListedInDirectory")
+                        .HasColumnType("boolean");
 
                     b.Property<string>("Name")
                         .IsRequired()
@@ -335,11 +350,23 @@ namespace Orbe.Server.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<string>("TrialOwnerId")
+                        .HasColumnType("text");
+
+                    b.Property<string>("TrialPlan")
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset?>("TrialUntil")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<Guid>("Version")
                         .IsConcurrencyToken()
                         .HasColumnType("uuid");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("ComplimentaryOwnerId")
+                        .IsUnique();
 
                     b.HasIndex("InvitationCode")
                         .IsUnique();
@@ -347,7 +374,62 @@ namespace Orbe.Server.Migrations
                     b.HasIndex("Slug")
                         .IsUnique();
 
+                    b.HasIndex("TrialOwnerId", "TrialPlan")
+                        .IsUnique();
+
                     b.ToTable("Settings");
+                });
+
+            modelBuilder.Entity("Orbe.Server.ClientCard", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("text");
+
+                    b.Property<bool>("Archived")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("BusinessId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ClientId")
+                        .HasColumnType("text");
+
+                    b.Property<string>("EmployeeId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Observations")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Phone")
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("UpdatedBy")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Workplace")
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ClientId");
+
+                    b.HasIndex("EmployeeId", "ClientId")
+                        .IsUnique();
+
+                    b.ToTable("ClientCards");
                 });
 
             modelBuilder.Entity("Orbe.Server.ClientRelationship", b =>
@@ -390,10 +472,19 @@ namespace Orbe.Server.Migrations
                     b.Property<string>("Id")
                         .HasColumnType("text");
 
+                    b.Property<bool>("AcceptsOnlineBookings")
+                        .HasColumnType("boolean");
+
                     b.Property<bool>("Administrator")
                         .HasColumnType("boolean");
 
+                    b.Property<int>("AppointmentGapMinutes")
+                        .HasColumnType("integer");
+
                     b.Property<int>("BusinessId")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("CancellationNoticeHours")
                         .HasColumnType("integer");
 
                     b.Property<string>("DisplayName")
@@ -402,6 +493,9 @@ namespace Orbe.Server.Migrations
 
                     b.Property<bool>("Enabled")
                         .HasColumnType("boolean");
+
+                    b.Property<int?>("RescheduleNoticeHours")
+                        .HasColumnType("integer");
 
                     b.Property<string>("UserId")
                         .IsRequired()
@@ -657,6 +751,41 @@ namespace Orbe.Server.Migrations
                     b.ToTable("PushReceipts", (string)null);
                 });
 
+            modelBuilder.Entity("Orbe.Server.RecordAudit", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("ActorId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("BusinessId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Fields")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset>("OccurredAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("RecordId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BusinessId", "OccurredAt");
+
+                    b.ToTable("RecordAudits");
+                });
+
             modelBuilder.Entity("Orbe.Server.ScheduleItem", b =>
                 {
                     b.Property<string>("Id")
@@ -667,6 +796,9 @@ namespace Orbe.Server.Migrations
 
                     b.Property<int>("BusinessId")
                         .HasColumnType("integer");
+
+                    b.Property<string>("ClientCardId")
+                        .HasColumnType("text");
 
                     b.Property<string>("ClientId")
                         .HasColumnType("text");
@@ -691,6 +823,9 @@ namespace Orbe.Server.Migrations
                         .HasColumnType("text");
 
                     b.Property<string>("LegacyClient")
+                        .HasColumnType("text");
+
+                    b.Property<string>("ManualClientPhone")
                         .HasColumnType("text");
 
                     b.Property<string>("Notes")
@@ -724,6 +859,8 @@ namespace Orbe.Server.Migrations
                         .HasColumnType("uuid");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("ClientCardId");
 
                     b.HasIndex("ClientId");
 
@@ -875,6 +1012,20 @@ namespace Orbe.Server.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Orbe.Server.ClientCard", b =>
+                {
+                    b.HasOne("Orbe.Server.AppUser", null)
+                        .WithMany()
+                        .HasForeignKey("ClientId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Orbe.Server.Employee", null)
+                        .WithMany()
+                        .HasForeignKey("EmployeeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Orbe.Server.ClientRelationship", b =>
                 {
                     b.HasOne("Orbe.Server.AppUser", null)
@@ -1010,6 +1161,11 @@ namespace Orbe.Server.Migrations
 
             modelBuilder.Entity("Orbe.Server.ScheduleItem", b =>
                 {
+                    b.HasOne("Orbe.Server.ClientCard", null)
+                        .WithMany()
+                        .HasForeignKey("ClientCardId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("Orbe.Server.AppUser", null)
                         .WithMany()
                         .HasForeignKey("ClientId")

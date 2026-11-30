@@ -39,8 +39,8 @@ public partial class App : Application
         var args=Environment.GetCommandLineArgs();
         var compactPreview=args.Contains("--compact");
         var window=new Window(Navigation(new LoginPage()))
-        {Title="Orbe · Agenda e finanças",Width=compactPreview?430:1440,Height=compactPreview?900:960};
-        window.Created+=(_,_)=>window.Dispatcher.DispatchDelayed(TimeSpan.FromSeconds(8),async()=>await CheckUpdates(window));
+        {Title=AppEnvironment.IsTest?"Orbe Teste · Agenda e finanças":"Orbe · Agenda e finanças",Width=compactPreview?430:1440,Height=compactPreview?900:960};
+        if(!AppEnvironment.IsTest)window.Created+=(_,_)=>window.Dispatcher.DispatchDelayed(TimeSpan.FromSeconds(8),async()=>await CheckUpdates(window));
 #if DEBUG
         if(args.Contains("--scroll-check")||Environment.GetEnvironmentVariable("ORBE_QA_SCROLL")=="true"){
             var fixture=new DebugScrollFixture();window.Page=Navigation(fixture);
@@ -59,10 +59,20 @@ public partial class App : Application
         // Synthetic layout fixture, compiled out of distributed Release packages.
         if(args.Contains("--layout-check")||Environment.GetEnvironmentVariable("ORBE_QA_PRICE_NOTICE")=="true")
         {
-            var qa=new DashboardPage(Environment.GetEnvironmentVariable("ORBE_QA_NOTICES")=="true"?DebugNotificationFixture.Api():new Agenda.Core.CloudApi(Agenda.Core.CloudApi.DefaultUrl),new Agenda.Core.CloudProfile("qa","Equipe QA","qa@example.test",null,null,true,["Owner"],null));
+            var checkNotices=Environment.GetEnvironmentVariable("ORBE_QA_NOTICES")=="true";
+            var accountPreview=args.Contains("--account-layout-check");
+            var qa=new DashboardPage(checkNotices||accountPreview?DebugNotificationFixture.Api():new Agenda.Core.CloudApi(Agenda.Core.CloudApi.DefaultUrl),new Agenda.Core.CloudProfile("qa","Equipe QA","qa@example.test",null,null,true,["Owner"],null));
             window.Page=Navigation(qa);
-            if(Environment.GetEnvironmentVariable("ORBE_QA_NOTICES")=="true")window.Created+=(_,_)=>window.Dispatcher.DispatchDelayed(TimeSpan.FromSeconds(1),async()=>{try{await qa.QaNotificationCheck(args.Contains("--notification-check"));}catch(Exception e){System.IO.File.WriteAllText(System.IO.Path.Combine(System.IO.Path.GetTempPath(),$"orbe-notifications-{Environment.ProcessId}.json"),e.ToString());Environment.Exit(1);}});
-            if(args.Contains("--interaction-check"))window.Created+=(_,_)=>window.Dispatcher.DispatchDelayed(TimeSpan.FromSeconds(1),async()=>{try{await qa.QaInteractions();}catch(Exception e){System.IO.File.WriteAllText(System.IO.Path.Combine(System.IO.Path.GetTempPath(),$"orbe-interaction-{Environment.ProcessId}.json"),e.ToString());Environment.Exit(1);}});
+            if(checkNotices&&!accountPreview)window.Created+=(_,_)=>window.Dispatcher.DispatchDelayed(TimeSpan.FromSeconds(1),async()=>{try{await qa.QaNotificationCheck(args.Contains("--notification-check"));}catch(Exception e){System.IO.File.WriteAllText(System.IO.Path.Combine(System.IO.Path.GetTempPath(),$"orbe-notifications-{Environment.ProcessId}.json"),e.ToString());Environment.Exit(1);}});
+            if(args.Any(arg=>arg is "--interaction-check" or "--agenda-summary-check"))
+                window.Created+=(_,_)=>window.Dispatcher.DispatchDelayed(TimeSpan.FromSeconds(1),async()=>{
+                    try
+                    {
+                        if(args.Contains("--agenda-summary-check"))await qa.QaAgendaSummary();
+                        else await qa.QaInteractions();
+                    }
+                    catch(Exception e){System.IO.File.WriteAllText(System.IO.Path.Combine(System.IO.Path.GetTempPath(),$"orbe-interaction-{Environment.ProcessId}.json"),e.ToString());Environment.Exit(1);}
+                });
         }
         if(args.Contains("--startup-check")||args.Contains("--layout-check"))
         {if(double.TryParse(Environment.GetEnvironmentVariable("ORBE_QA_WIDTH"),out var qaWidth))window.Width=qaWidth;if(double.TryParse(Environment.GetEnvironmentVariable("ORBE_QA_HEIGHT"),out var qaHeight))window.Height=qaHeight;}

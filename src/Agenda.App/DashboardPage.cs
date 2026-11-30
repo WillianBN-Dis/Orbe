@@ -59,7 +59,14 @@ public sealed partial class DashboardPage : ContentPage
         if(Environment.GetCommandLineArgs().Contains("--layout-check")||Environment.GetEnvironmentVariable("ORBE_QA_PRICE_NOTICE")=="true")
         {
             loaded=dataLoaded=true;tab=Environment.GetEnvironmentVariable("ORBE_QA_TAB")??"Agenda";
-            if(Environment.GetCommandLineArgs().Contains("--interaction-check"))SeedCalendarMarkers();
+            if(Environment.GetCommandLineArgs().Any(arg=>arg is "--interaction-check" or "--agenda-summary-check"))SeedCalendarMarkers();
+            if(Environment.GetCommandLineArgs().Contains("--account-layout-check"))
+            {
+                tab="Conta";
+                profile=profile with{FullName="Marina Duarte",Email="marina.duarte@example.test"};
+                people=[new("account-layout-qa","Fernanda Costa",true,Guid.NewGuid())];
+                repository=new(client,people[0].Id);
+            }
             BuildShell();return;
         }
 #endif
@@ -106,11 +113,11 @@ public sealed partial class DashboardPage : ContentPage
         busy=true;
         try
         {
-            var connection=await CloudRouting.Discover(bootstrap:
+            var connection=await AppEnvironment.Discover(bootstrap:
 #if DEBUG
                 Environment.GetCommandLineArgs().Contains("--live-check")?client.BaseUrl:
 #endif
-                CloudApi.DefaultUrl);
+                AppEnvironment.BootstrapUrl);
             if(connection.ApiUrl!=client.BaseUrl){await CloudSessionStore.End(this,client);return;}
             var oldAppointments=appointments.Select(x=>x.Value).ToArray();var oldEntries=entries.Select(x=>x.Value).ToArray();var wasOffline=connectionProblem;var oldBirthdays=birthdays;
             await Reload();await LoadNotifications();
@@ -166,8 +173,13 @@ public sealed partial class DashboardPage : ContentPage
     {
         if(status.Parent is Layout parent)parent.Children.Remove(status);if(spinner.Parent is Layout spinParent)spinParent.Children.Remove(spinner);body.Children.Clear();
         if(tab=="Notificações"){RenderNotifications();return;}
-        var title=tab switch{"Agenda"=>"Sua agenda","Financeiro"=>"Visão financeira",_=>"Seu espaço, sua conta"};
-        var subtitle=tab switch{"Agenda"=>"Abra espaço para o que importa.","Financeiro"=>"Acompanhe o que entra, o que sai e o que fica.",_=>"Seu perfil, sua disponibilidade e seus acessos."};
+        if(tab=="Conta")
+        {
+            RenderAccount();
+            return;
+        }
+        var title=tab=="Agenda"?"Sua agenda":"Visão financeira";
+        var subtitle=tab=="Agenda"?"Abra espaço para o que importa.":"Acompanhe o que entra, o que sai e o que fica.";
         var heading=Stack(6,Text(title,compact?28:32,Ink,true),Text(subtitle,13,Muted));
         if(tab=="Agenda")
         {
@@ -178,11 +190,11 @@ public sealed partial class DashboardPage : ContentPage
         }
         else
         {
-            var action=tab=="Financeiro"?Button("+  Novo lançamento",()=>OpenEntry(),primary:true):Button("Atualizar dados",Refresh);
+            var action=Button("+  Novo lançamento",()=>OpenEntry(),primary:true);
             body.Add(compact?Stack(16,heading,action):Between(heading,action));
         }
-        if((!HasData||people.Length==0)&&tab!="Conta")body.Add(Welcome());
-        if(tab=="Agenda")RenderAgenda();else if(tab=="Financeiro")RenderFinance();else RenderAccount();
+        if(!HasData||people.Length==0)body.Add(Welcome());
+        if(tab=="Agenda")RenderAgenda();else RenderFinance();
         body.Add(Row(8,spinner,status));body.Add(new BoxView{HeightRequest=18,Color=Colors.Transparent});
     }
     private View Welcome()=>Card(Stack(12,Text(profile.Owner?"Vamos preparar sua equipe?":"Seu espaço está sendo preparado.",18,Ink,true),Text(profile.Owner?"Cadastre os profissionais e serviços, importe seu histórico e configure as jornadas antes de abrir as reservas online.":"Sua agenda depende da liberação do seu acesso profissional. Entre em contato com WillianBN.",12,Muted),Button("Abrir minha conta",()=>{tab="Conta";BuildShell();return Task.CompletedTask;},primary:true)),20,Color.FromArgb("#1D1A30"),Color.FromArgb("#37304F"));

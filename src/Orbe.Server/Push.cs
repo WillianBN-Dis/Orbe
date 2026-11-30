@@ -94,7 +94,8 @@ public sealed class PushWorker(IServiceScopeFactory scopes,IConfiguration config
      using var request=new HttpRequestMessage(HttpMethod.Post,endpoint);
      request.Headers.Authorization=new AuthenticationHeaderValue("Bearer",await credential.UnderlyingCredential.GetAccessTokenForRequestAsync(cancellationToken:cancellation));
      request.Content=JsonContent.Create(new{message=new{token=device.Token,
-      notification=new{title="Orbe",body=notice.Kind switch{"Payment"=>"Informe o valor recebido por um atendimento concluído.","Booking"=>"Você tem um novo agendamento.","Review"=>"Um agendamento fixo precisa ser remarcado.","Cancellation"=>"Uma cliente cancelou um agendamento.",_=>"Você tem um lembrete de agendamento."}},
+      notification=new{title=notice.Kind switch{"Payment"=>"Orbe · Recebimento","Booking"=>"Orbe · Novo agendamento","Review" or "Reschedule"=>"Orbe · Remarcação","Cancellation"=>"Orbe · Cancelamento","Transfer"=>"Orbe · Agenda atualizada",_=>"Orbe · Lembrete"},
+       body=notice.Kind switch{"Payment"=>"Informe o valor recebido por um atendimento concluído.","Booking"=>"Abra o Orbe para conferir o agendamento.","Review"=>"Um agendamento fixo precisa ser remarcado.","Cancellation"=>"Um agendamento foi cancelado.","Transfer"=>"O profissional de um atendimento mudou.","Reschedule"=>"O horário de um atendimento mudou.","Day"=>"Você tem um atendimento amanhã.","Hour"=>"Você tem um atendimento em cerca de uma hora.",_=>"Abra o Orbe para conferir a agenda."}},
       data=new{orbe_notifications="1",notice_id=notice.Id.ToString()},
       android=new{priority="HIGH",notification=new{tag=notice.Id.ToString(),channel_id="orbe-inbox"}}}});
      using var response=await http.SendAsync(request,cancellation);

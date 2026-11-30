@@ -19,6 +19,10 @@ public sealed class Employee : IBusinessRecord
 {
  public int BusinessId {get;set;}
  public bool Administrator {get;set;}
+ public bool AcceptsOnlineBookings {get;set;}=true;
+ public int AppointmentGapMinutes {get;set;}
+ public int? CancellationNoticeHours {get;set;}
+ public int? RescheduleNoticeHours {get;set;}
  public string Id {get;set;}=Guid.NewGuid().ToString("N");
  public string UserId {get;set;}="";
  public AppUser User {get;set;}=null!;
@@ -78,6 +82,7 @@ public sealed class ScheduleItem : IBusinessRecord
  public string Id {get;set;}=Guid.NewGuid().ToString("N");
  public string? EmployeeId {get;set;}
  public string? ClientId {get;set;}
+ public string? ClientCardId {get;set;}
  public string? ServiceId {get;set;}
  public string Title {get;set;}="";
  public string Kind {get;set;}="Atendimento";
@@ -85,6 +90,7 @@ public sealed class ScheduleItem : IBusinessRecord
  public DateTimeOffset Start {get;set;}
  public DateTimeOffset End {get;set;}
  public string? LegacyClient {get;set;}
+ public string? ManualClientPhone {get;set;}
  public string? Notes {get;set;}
  public long ExpectedCents {get;set;}
  public int DurationMinutes {get;set;}
@@ -126,6 +132,14 @@ public sealed class BusinessSettings
  public string Name {get;set;}="Orbe";
  public bool ImportCompleted {get;set;}
  public bool PublicBookingOpen {get;set;}
+ public bool ListedInDirectory {get;set;}=true;
+ public bool IndependentListing {get;set;}
+ public string? TrialPlan {get;set;}
+ public string? TrialOwnerId {get;set;}
+ public string? ComplimentaryOwnerId {get;set;}
+ public DateTimeOffset? ComplimentaryRevokedAt {get;set;}
+ public DateTimeOffset? TrialUntil {get;set;}
+ public int? AgendaLimit {get;set;}
  public int SlotMinutes {get;set;}=15;
  public int LeadMinutes {get;set;}=120;
  public int HorizonDays {get;set;}=60;
@@ -164,6 +178,8 @@ public sealed class OrbeDb(DbContextOptions<OrbeDb> options) : IdentityDbContext
    entry.Entity.BusinessId=BusinessId;
   return base.SaveChangesAsync(acceptAllChangesOnSuccess,cancellationToken);
  }
+ public DbSet<ClientCard> ClientCards=>Set<ClientCard>();
+ public DbSet<RecordAudit> RecordAudits=>Set<RecordAudit>();
  public DbSet<ClientRelationship> ClientRelationships=>Set<ClientRelationship>();
  public DbSet<InboxNotification> Notifications=>Set<InboxNotification>();
  public DbSet<DataProtectionKey> DataProtectionKeys {get;set;}
@@ -183,12 +199,22 @@ public sealed class OrbeDb(DbContextOptions<OrbeDb> options) : IdentityDbContext
  protected override void OnModelCreating(ModelBuilder b)
  {
   base.OnModelCreating(b);
+  b.Entity<RecordAudit>().HasQueryFilter(x=>x.BusinessId==BusinessId);
+  b.Entity<RecordAudit>().HasIndex(x=>new{x.BusinessId,x.OccurredAt});
+  b.Entity<ClientCard>().HasQueryFilter(x=>x.BusinessId==BusinessId);
+  b.Entity<ClientCard>().HasIndex(x=>new{x.EmployeeId,x.ClientId}).IsUnique();
+  b.Entity<ClientCard>().Property(x=>x.Version).IsConcurrencyToken();
+  b.Entity<ClientCard>().HasOne<Employee>().WithMany().HasForeignKey(x=>x.EmployeeId).OnDelete(DeleteBehavior.Restrict);
+  b.Entity<ClientCard>().HasOne<AppUser>().WithMany().HasForeignKey(x=>x.ClientId).OnDelete(DeleteBehavior.Restrict);
+  b.Entity<ScheduleItem>().HasOne<ClientCard>().WithMany().HasForeignKey(x=>x.ClientCardId).OnDelete(DeleteBehavior.Restrict);
   b.Entity<ClientRelationship>().HasKey(x=>new{x.EmployeeId,x.ClientId});
   b.Entity<ClientRelationship>().HasQueryFilter(x=>x.BusinessId==BusinessId);
   b.Entity<ClientRelationship>().HasOne<Employee>().WithMany().HasForeignKey(x=>x.EmployeeId).OnDelete(DeleteBehavior.Cascade);
   b.Entity<ClientRelationship>().HasOne<AppUser>().WithMany().HasForeignKey(x=>x.ClientId).OnDelete(DeleteBehavior.Cascade);
   b.Entity<BusinessSettings>().Property(x=>x.AutoFinanceStart).HasDefaultValueSql("now()");
   b.Entity<BusinessSettings>().HasIndex(x=>x.Slug).IsUnique();
+  b.Entity<BusinessSettings>().HasIndex(x=>new{x.TrialOwnerId,x.TrialPlan}).IsUnique();
+  b.Entity<BusinessSettings>().HasIndex(x=>x.ComplimentaryOwnerId).IsUnique();
   b.Entity<BusinessSettings>().HasIndex(x=>x.InvitationCode).IsUnique();
   b.Entity<MembershipApplication>().HasQueryFilter(x=>x.BusinessId==BusinessId);
   b.Entity<MembershipApplication>().HasIndex(x=>new{x.BusinessId,x.UserId}).IsUnique();

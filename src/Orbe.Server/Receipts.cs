@@ -4,7 +4,7 @@ namespace Orbe.Server;
 
 public sealed record ReceiptChange(Guid Version,string Description,DateOnly Date,long Cents);
 
-public sealed class Receipts(OrbeDb db,Actor actor,Scheduling scheduling)
+public sealed class Receipts(OrbeDb db,Actor actor,Scheduling scheduling,TimeProvider clock)
 {
  public async Task<FinancialEntry> Create(MoneyInput input)
  {
@@ -20,6 +20,7 @@ public sealed class Receipts(OrbeDb db,Actor actor,Scheduling scheduling)
    if(employee is not null&&employee!=appointment.EmployeeId)throw new ApiError(400,"O vínculo pertence a outro profissional.");
    employee=appointment.EmployeeId;
   }
+  await RequireAccess(input.Kind,appointment);
   if(input.Id is not null&&await db.Entries.SingleOrDefaultAsync(x=>x.Id==input.Id) is {} prior){
    if(prior.EmployeeId!=employee||prior.AppointmentId!=input.AppointmentId||prior.Description!=input.Description.Trim()||prior.Kind!=input.Kind||prior.Date!=input.Date||prior.Cents!=input.Cents)
     throw new ApiError(409,"Esta confirmação já foi usada para outro lançamento.");
@@ -40,11 +41,22 @@ public sealed class Receipts(OrbeDb db,Actor actor,Scheduling scheduling)
   var row=await db.Entries.SingleOrDefaultAsync(e=>e.Id==id)??throw new ApiError(404,"Lançamento não encontrado.");
   if(!actor.Owner)await actor.Employee(row.EmployeeId??"unassigned",true);
   await using var tx=await db.Database.BeginTransactionAsync();
-  if(row.AppointmentId is {} appointment)await Lock(appointment);
+  ScheduleItem? appointment=null;
+  if(row.AppointmentId is {} appointmentId){
+   await Lock(appointmentId);
+   appointment=await db.Appointments.SingleOrDefaultAsync(x=>x.Id==appointmentId);
+  }
   await db.Entry(row).ReloadAsync();if(db.Entry(row).State==EntityState.Detached)throw new ApiError(409,"Lançamento excluído por outra sessão. Atualize a lista.");
+  await RequireAccess(row.Kind,appointment);
   if(row.Version!=input.Version)throw new ApiError(409,"Lançamento alterado. Atualize antes de editar.");
   row.Description=input.Description.Trim();row.Cents=input.Cents;row.Date=input.Date;row.Version=Guid.NewGuid();
   await db.SaveChangesAsync();await tx.CommitAsync();return row;
+ }
+ private async Task RequireAccess(string kind,ScheduleItem? appointment)
+ {
+  var now=clock.GetUtcNow();
+  if(kind!="Receita"||appointment is not {Kind:"Atendimento",Status:"Confirmed"}||appointment.End>now)
+   await TrialPlans.RequireActive(db,now);
  }
  public async Task Delete(string id,VersionInput input)
  {

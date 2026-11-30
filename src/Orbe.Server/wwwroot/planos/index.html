@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0d101b">
+  <meta name="description" content="Compare os planos do Orbe para agendar, atender por conta própria ou gerenciar as agendas da sua empresa.">
+  <title>Planos | Orbe</title>
+  <link rel="icon" href="/orbe.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/site.css?v=orbe-2.1.0">
+  <link rel="stylesheet" href="/planos/planos.css?v=contratacao">
+  <script src="/site.js?v=orbe-2.1.0" defer></script>
+</head>
+<body>
+  <div class="ambient" aria-hidden="true"></div>
+  <header id="site-header">
+    <a class="brand" href="/" aria-label="Página inicial do Orbe">
+      <img src="/orbe.svg" width="44" height="44" alt="">
+      <span>orbe</span>
+    </a>
+    <button type="button" id="nav-toggle" aria-controls="nav" aria-expanded="false"><span aria-hidden="true">☰</span> Menu</button>
+    <nav aria-label="Principal" id="nav"></nav>
+  </header>
+  <main id="main" class="plans-main">
+    <section class="plans-intro" aria-labelledby="plans-title">
+      <h1 id="plans-title">Planos do Orbe</h1>
+      <p>Agende seus atendimentos, organize sua rotina profissional ou administre as agendas da sua equipe.</p>
+    </section>
+    <div class="plans-grid">
+      <article class="plan-card" aria-labelledby="client-title">
+        <div>
+          <h2 id="client-title">Cliente</h2>
+          <p class="plan-price">Gratuito</p>
+        </div>
+        <p class="plan-description">Para quem quer reservar um serviço pelo site.</p>
+        <ul class="plan-features">
+          <li>Busque empresas e profissionais</li>
+          <li>Escolha o serviço e o horário</li>
+          <li>Consulte e gerencie suas reservas</li>
+        </ul>
+        <a class="plan-action" href="/">Acessar o Orbe</a>
+      </article>
+      <article class="plan-card plan-card--professional" aria-labelledby="professional-title">
+        <div>
+          <h2 id="professional-title">Orbe Profissional</h2>
+          <p class="plan-price">R$ 34,90 por mês</p>
+        </div>
+        <p class="plan-description">Para quem trabalha por conta própria e quer organizar seus atendimentos.</p>
+        <ul class="plan-features">
+          <li>Organize sua agenda, serviços e horários</li>
+          <li>Receba reservas online</li>
+          <li>Consulte fichas de clientes e acompanhe seu financeiro</li>
+        </ul>
+        <div class="plan-actions">
+          <a class="plan-action" href="/assinar?plano=professional">Assinar Profissional</a>
+          <a class="plan-action" href="/testar-plano?plano=professional">Testar grátis por 30 dias</a>
+        </div>
+      </article>
+      <article class="plan-card" aria-labelledby="business-title">
+        <div>
+          <h2 id="business-title">Orbe Empresas</h2>
+          <p class="plan-price">R$ 79,90 por mês por empresa</p>
+        </div>
+        <p class="plan-description">Para salões e empresas que administram várias agendas.</p>
+        <ul class="plan-features">
+          <li>Gerencie até cinco agendas profissionais</li>
+          <li>Convide profissionais e defina permissões</li>
+          <li>Acompanhe atendimentos e o financeiro da empresa</li>
+        </ul>
+        <div class="plan-actions">
+          <a class="plan-action" href="/assinar?plano=business">Assinar Empresas</a>
+          <a class="plan-action" href="/testar-plano?plano=business">Testar grátis por 30 dias</a>
+        </div>
+      </article>
+    </div>
+    <p class="plans-note">Os planos pagos terão acesso pelo site e pelos aplicativos para Windows e Android.</p>
+  </main>
+  <footer><span>Orbe · Tempo e cuidado em sintonia.</span></footer>
+  <div id="notice" role="status" aria-live="polite" hidden></div>
+</body>
+</html>

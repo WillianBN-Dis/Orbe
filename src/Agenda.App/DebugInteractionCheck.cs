@@ -16,6 +16,87 @@ public sealed partial class DashboardPage
    .ToArray();
  }
 
+ internal async Task QaAgendaSummary()
+ {
+  var month=calendarMonth;
+  var direction=month.Month==12?-1:1;
+  var otherMonth=month.AddMonths(direction);
+  var otherStart=otherMonth.ToDateTime(new TimeOnly(14,0));
+  appointments=[..appointments,new(new("event-other-month","Evento sintético de outro mês",EventKind.Atendimento,otherStart,otherStart.AddHours(1),null,null,12000),new([],[]))];
+  entries=[..entries,new(new("receipt-other-month","Recebimento sintético de outro mês",EntryKind.Receita,otherMonth,8000,"event-other-month"),new([],[]))];
+  Check("mês",5,0,5000);
+  await MoveMonth(direction);
+  Check("mês",1,12000,8000);
+  await MoveMonth(-direction);
+  Check("mês",5,0,5000);
+  await SelectAgendaPeriod(Period.Ano);
+  Check("ano",6,12000,13000);
+  await MoveYear(1);
+  Check("ano",0,0,0);
+  await MoveYear(-1);
+  Check("ano",6,12000,13000);
+  await SelectDay(month.AddDays(1),showDayGrid:true);
+  Check("dia",5,0,5000);
+  await SelectDay(month.AddDays(2));
+  Check("dia",0,0,0);
+  await SelectAgendaPeriod(Period.Mes);
+  Check("mês",5,0,5000);
+  await QaAppointmentCatalog();
+  System.IO.File.WriteAllText(System.IO.Path.Combine(System.IO.Path.GetTempPath(),$"orbe-interaction-{Environment.ProcessId}.json"),"{\"passed\":true,\"calendarSummary\":true,\"appointmentCatalog\":true}");
+
+  void Check(string unit,int count,long expected,long profit)
+  {
+   var labels=FindViews<Label>(agendaStats).Select(label=>label.Text).ToArray();
+   if(!labels.Contains($"Agendamentos do {unit}")||!labels.Contains(count.ToString("D2"))||
+      !labels.Contains(Finance.Currency(expected))||!labels.Contains($"Resultado do {unit}")||!labels.Contains(Finance.Currency(profit)))
+    throw new Exception($"Agenda totals for the {unit} view are incorrect");
+  }
+ }
+
+ private async Task QaAppointmentCatalog()
+ {
+  const string employeeId="calendar-service-qa";
+  people=[new(employeeId,"Profissional QA",true,Guid.NewGuid())];
+  repository=new(client,employeeId);
+  var start=Selected.ToDateTime(new TimeOnly(10,0));
+  await OpenAppointment(suggestedStart:start);
+  var editor=Navigation.NavigationStack.Last();
+  var open=FindViews<Button>(editor).Single(button=>button.Text=="Selecionar serviço do catálogo");
+  busy=true;
+  try{((IButton)open).Clicked();await WaitFor(()=>Navigation.NavigationStack.Last() is CloudFormPage {Title:"Serviço do atendimento"});}
+  finally{busy=false;}
+  var catalog=Navigation.NavigationStack.Last();
+  await WaitFor(()=>FindViews<Button>(catalog).Any(button=>button.Text=="Selecionar"&&button.IsEnabled));
+  if(FindViews<Label>(catalog).Any(label=>label.Text=="Serviço desativado"))throw new Exception("Inactive service appeared in the appointment catalog");
+  ((IButton)FindViews<Button>(catalog).Single(button=>button.Text=="Selecionar")).Clicked();
+  await WaitFor(()=>ReferenceEquals(Navigation.NavigationStack.Last(),editor)&&
+   FindViews<Entry>(editor).Any(entry=>entry.Text=="Serviço sintético do catálogo"));
+  var times=FindViews<TimePicker>(editor).ToArray();
+  if(!FindViews<Entry>(editor).Any(entry=>entry.Text=="45,50")||FindViews<CheckBox>(editor).Any()||
+     times[0].Time!=start.TimeOfDay||times[1].Time!=start.AddMinutes(75).TimeOfDay)
+   throw new Exception("Service choice did not fill price and duration without exposing a price mode checkbox");
+  ((IButton)FindViews<Button>(editor).Single(button=>button.Text=="Salvar agendamento")).Clicked();
+  await WaitFor(()=>ReferenceEquals(Navigation.NavigationStack.Last(),this)&&!busy);
+  await OpenAppointment(suggestedStart:start.AddHours(2));
+  editor=Navigation.NavigationStack.Last();
+  open=FindViews<Button>(editor).Single(button=>button.Text=="Selecionar serviço do catálogo");
+  ((IButton)open).Clicked();
+  await WaitFor(()=>Navigation.NavigationStack.Last() is CloudFormPage {Title:"Serviço do atendimento"});
+  catalog=Navigation.NavigationStack.Last();
+  await WaitFor(()=>FindViews<Button>(catalog).Any(button=>button.Text=="Digitar serviço avulso"&&button.IsEnabled));
+  ((IButton)FindViews<Button>(catalog).Single(button=>button.Text=="Digitar serviço avulso")).Clicked();
+  await WaitFor(()=>ReferenceEquals(Navigation.NavigationStack.Last(),editor));
+  FindViews<Entry>(editor).Single(entry=>entry.Placeholder=="Ex.: Atendimento individual").Text="Serviço avulso sintético";
+  ((IButton)FindViews<Button>(editor).Single(button=>button.Text=="Salvar agendamento")).Clicked();
+  await WaitFor(()=>ReferenceEquals(Navigation.NavigationStack.Last(),this)&&!busy);
+
+  static async Task WaitFor(Func<bool> check)
+  {
+   for(var i=0;i<40;i++){if(check())return;await Task.Delay(50);}
+   throw new Exception("Appointment catalog navigation did not finish");
+  }
+ }
+
  internal async Task QaInteractions()
  {
   var initial=calendarButtons.Values.ToArray();var nav=navigationButtons.Keys.ToArray();var month=calendarMonth;var watch=Stopwatch.StartNew();
@@ -58,18 +139,18 @@ public sealed partial class DashboardPage
   await mainScroll.ScrollToAsync(agendaTimeline,ScrollToPosition.Start,false);await Capture("birthday");
   await mainScroll.ScrollToAsync(0,0,false);
 #endif
-  agendaView="Ano";agendaCalendar.Content=BuildCalendar();
+  await SelectAgendaPeriod(Period.Ano);
   if(FindViews<Button>(agendaCalendar).Count(b=>System.Globalization.CultureInfo.GetCultureInfo("pt-BR").DateTimeFormat.MonthNames.Contains(b.Text,StringComparer.OrdinalIgnoreCase))!=12)
    throw new Exception("Expected 12 months in year view");
 #if WINDOWS
   await Capture("year");
 #endif
-  agendaView="Dia";await SelectDay(month.AddDays(1));agendaCalendar.Content=BuildCalendar();
+  await SelectDay(month.AddDays(1),showDayGrid:true);
   var daySlots=DaySlots();if(daySlots.Length!=5||daySlots.Any(s=>s.Lanes!=5)||daySlots.Select(s=>s.Lane).Distinct().Count()!=5)throw new Exception("Daily overlap columns failed");
   var begin=Selected.ToDateTime(new TimeOnly(9,0));
   appointments=[new(new("qa-day-cut","Corte feminino",EventKind.Atendimento,begin,begin.AddMinutes(90),"Cliente sintética",null,8000),new([],[])),new(new("qa-day-task","Compromisso",EventKind.Compromisso,begin.AddMinutes(90),begin.AddHours(2),null,null,0),new([],[])),new(new("qa-day-flex","Coloração",EventKind.Atendimento,begin.AddMinutes(135),begin.AddHours(4),"Cliente sintética",null,12000,true),new([],[])),new(new("qa-day-all","Evento de dia inteiro",EventKind.Outro,Selected.ToDateTime(TimeOnly.MinValue),Selected.AddDays(1).ToDateTime(TimeOnly.MinValue),null,null,0),new([],[]))];
   if(DaySlots().Length!=3||DaySlots().Any(slot=>slot.Lanes!=1)||Math.Abs(DaySlots()[0].End-DaySlots()[0].Start-90)>0.01)throw new Exception("Duration and all-day layout failed");
-  dayScrollDate=null;UpdateAgendaDay();agendaCalendar.Content=BuildCalendar();
+  dayScrollDate=null;UpdateAgendaDay();RefreshAgendaCalendar();
   await mainScroll.ScrollToAsync(agendaCalendar,ScrollToPosition.Start,false);
   if(FindViews<Label>(agendaCalendar).Count(l=>l.Text is {} label&&label.Length==5&&label.EndsWith(":00"))!=24)throw new Exception("Daily hours missing");
 #if WINDOWS
