@@ -298,7 +298,7 @@ internal static class ChecksMain
   const string fixedPath="/api/v1/team/recurring";
   var linkedSeries=new{seriesId=Guid.NewGuid(),employeeId=secondEmployee,title="Série com ficha e catálogo",
    kind="Atendimento",clientCardId=bookingCardId,serviceId=Id(secondaryService),firstDate="2026-12-07",
-   startTime="10:30:00",endTime="11:00:00",everyDays=1,count=2,expectedCents=2000,notifyUnavailable=true};
+   startTime="10:30:00",endTime="11:00:00",everyDays=1,count=2,expectedCents=2000,notifyUnavailable=true,notes="Observação da ficha e complemento sintético"};
   await Send(staff1,HttpMethod.Post,fixedPath,linkedSeries with{employeeId=e1},404);
   staff1.DefaultRequestHeaders.Add("X-Orbe-Business","studio-qa");
   await Send(staff1,HttpMethod.Post,fixedPath,linkedSeries with{serviceId=serviceId},400);
@@ -310,11 +310,21 @@ internal static class ChecksMain
   var linkedClientBookings=await Get(client1,"/api/v1/bookings/mine?business=studio-qa");
   Check(linkedResult.GetProperty("pending").GetInt32()==1&&linkedOccurrences.Length==2&&
    linkedOccurrences.All(x=>x.GetProperty("clientCardId").GetString()==bookingCardId&&x.GetProperty("clientId").ValueKind==JsonValueKind.String&&
-    x.GetProperty("serviceId").GetString()==Id(secondaryService)&&x.GetProperty("durationMinutes").GetInt32()==30&&x.GetProperty("expectedCents").GetInt64()==2000)&&
+    x.GetProperty("serviceId").GetString()==Id(secondaryService)&&x.GetProperty("durationMinutes").GetInt32()==30&&x.GetProperty("expectedCents").GetInt64()==2000&&
+    x.GetProperty("notes").GetString()==linkedSeries.notes)&&
    linkedClientBookings.EnumerateArray().Count(x=>x.GetProperty("title").GetString()==linkedSeries.title)==1,
    "Série mantém ficha, conta e serviço nas ocorrências confirmada e pendente sem duplicar");
   var linkedCardHistory=(await Get(staff1,$"/api/v1/team/clients/{bookingCardId}")).GetProperty("history");
   Check(linkedOccurrences.All(item=>linkedCardHistory.EnumerateArray().Any(row=>Id(row)==Id(item))),"Ficha vinculada exibe as ocorrências da série no histórico");
+  var confirmedIndex=Array.FindIndex(linkedOccurrences,item=>item.GetProperty("status").GetString()=="Confirmed");
+  var selectedOccurrence=linkedOccurrences[confirmedIndex];
+  client1.DefaultRequestHeaders.Add("X-Orbe-Business","studio-qa");
+  linkedOccurrences[confirmedIndex]=await Send(client1,HttpMethod.Post,$"/api/v1/bookings/{Id(selectedOccurrence)}/move",
+   new{start="2026-12-07T14:00:00Z",version=selectedOccurrence.GetProperty("version").GetGuid()});
+  client1.DefaultRequestHeaders.Remove("X-Orbe-Business");
+  Check(!linkedOccurrences[confirmedIndex].TryGetProperty("notes",out _)&&
+   (await Get(staff1,$"/api/v1/team/appointments/{Id(selectedOccurrence)}")).GetProperty("notes").GetString()==linkedSeries.notes,
+   "A remarcação pela cliente não expõe nem altera as observações privadas do agendamento");
   var looseSeries=new{seriesId=Guid.NewGuid(),linkedSeries.employeeId,title="Série com dados avulsos",linkedSeries.kind,
    legacyClient="Nome de atendimento",manualClientPhone="11900007777",linkedSeries.firstDate,
    startTime="13:00:00",endTime="13:30:00",everyDays=7,count=2,expectedCents=2350};

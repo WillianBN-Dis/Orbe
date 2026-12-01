@@ -4,6 +4,13 @@
 
 <p align="center"><img src="assets/orbe-icon.png" width="128" alt="Ícone Orbe" /></p>
 
+## Versão 2.1.1
+
+A ficha da cliente tem um campo Observações. Ao selecionar a ficha em um novo agendamento manual ou fixo no aplicativo, o Orbe preenche as observações do atendimento e permite editar a cópia. O site também preenche o campo no agendamento manual.
+
+[Instalador Windows e APK Android](https://github.com/WillianBN-Dis/Orbe/releases/tag/v2.1.1) · [Validação da versão](docs/VALIDACAO-2.1.1.md)
+
+
 ## Versão 2.1.0
 
 O Orbe reúne agenda profissional individual, equipe e financeiro. O site mostra os planos Cliente, Orbe Profissional e Orbe Empresas e permite iniciar uma assinatura ou vincular uma compra feita na Kiwify.
@@ -40,7 +47,7 @@ A versão 2 centraliza contas, agenda e financeiro na Discloud e funciona com o 
 
 - [Site do Orbe](https://agendaorbe.com.br) · [Administração](https://agendaorbe.com.br/equipe)
 - [Versões e downloads](https://github.com/WillianBN-Dis/Orbe/releases)
-- Downloads 2.1.0 · [Windows](https://github.com/WillianBN-Dis/Orbe/releases/download/v2.1.0/Orbe-Setup-2.1.0.exe) · [Android](https://github.com/WillianBN-Dis/Orbe/releases/download/v2.1.0/Orbe-2.1.0.apk). Código interno Android 20107. A administração global configura o endereço compartilhado do servidor em Conta.
+- Downloads 2.1.1 · [Windows](https://github.com/WillianBN-Dis/Orbe/releases/download/v2.1.1/Orbe-Setup-2.1.1.exe) · [Android](https://github.com/WillianBN-Dis/Orbe/releases/download/v2.1.1/Orbe-2.1.1.apk). Código interno Android 20108. A administração global configura o endereço compartilhado do servidor em Conta.
 - [Primeiros passos](docs/PRIMEIROS-PASSOS.md) · [Operação e backups](deploy/discloud/README.md)
 - A opção **Atualizar aplicativo** aponta para o canal oficial. [Como atualizar e publicar ajustes](docs/ATUALIZACOES-ANDROID.md).
 

@@ -7,6 +7,35 @@ public sealed partial class DashboardPage
 {
     private sealed record AppointmentService(string Id,string Name,int DurationMinutes,long PriceCents,bool Enabled);
 
+    private sealed class AppointmentNotesDraft(Editor editor)
+    {
+        private readonly Dictionary<string,string?> draftsByCard=new();
+        private string? cardId;
+        private string? manualDraft;
+
+        internal void Select(ClientCardDetails? card)
+        {
+            if(card?.Id==cardId)return;
+            if(cardId is null)manualDraft=editor.Text;
+            else draftsByCard[cardId]=editor.Text;
+
+            cardId=card?.Id;
+            if(cardId is null||card is null)
+                editor.Text=manualDraft;
+            else if(draftsByCard.TryGetValue(cardId,out var draft))
+                editor.Text=draft;
+            else
+                editor.Text=string.Join("\n\n",new[]{manualDraft,card.Observations}.Where(value=>!string.IsNullOrWhiteSpace(value)));
+        }
+
+        internal string? TextToSave()
+        {
+            if(editor.Text?.Length>2000)
+                throw new ArgumentException("As observações do agendamento podem ter até 2.000 caracteres. Encurte o texto antes de salvar.");
+            return editor.Text;
+        }
+    }
+
     private Page AppointmentCatalog(string employeeId,Func<AppointmentService?,Task> select)
     {
         var page=new CloudFormPage(client,"Serviço do atendimento");
@@ -40,6 +69,7 @@ public sealed partial class DashboardPage
         var phone=Input("Telefone da cliente",a?.ManualClientPhone);phone.Keyboard=Keyboard.Telephone;phone.MaxLength=40;
         var phoneField=Field("Telefone · opcional",phone,"Fica salvo neste agendamento.");
         var notes=new Editor{Text=a?.Notes,Placeholder="Algum detalhe importante para este compromisso?",AutoSize=EditorAutoSizeOption.TextChanges,MinimumHeightRequest=90,TextColor=Ink,PlaceholderColor=Dim,FontSize=14};
+        var notesDraft=new AppointmentNotesDraft(notes);
         var priceFrom=a?.PriceFrom??true;
         var kind=new Picker{Title="Escolha o tipo",ItemsSource=Enum.GetNames<EventKind>(),SelectedIndex=(int)(a?.Kind??EventKind.Atendimento)};
         kind.IsEnabled=original is null;
@@ -65,6 +95,7 @@ public sealed partial class DashboardPage
         var suggestionInfo=Text("",13,Muted);
         var useManualClient=Button("Digitar dados da cliente",()=>{
             selectedCard=null;person.Text=manualName;person.IsReadOnly=false;selectedInfo.Text="";
+            notesDraft.Select(null);
             clientSelection.IsVisible=false;phoneField.IsVisible=true;
             return Task.CompletedTask;
         },quiet:true);
@@ -73,7 +104,9 @@ public sealed partial class DashboardPage
             ClientPages.List(client,destination.EmployeeId,card=>{
                 if(selectedCard is null)manualName=person.Text;
                 selectedCard=card;person.Text=card.Name;person.IsReadOnly=true;
-                selectedInfo.Text=string.Join("\n",new[]{card.Phone,card.Observations}.Where(x=>!string.IsNullOrWhiteSpace(x)));
+                selectedInfo.Text=card.Phone??"";
+                selectedInfo.IsVisible=!string.IsNullOrWhiteSpace(card.Phone);
+                notesDraft.Select(card);
                 clientSelection.IsVisible=true;phoneField.IsVisible=false;
             }),false),quiet:true);
         async Task ApplyService(AppointmentService? service,EditorPage editor)
@@ -127,6 +160,7 @@ public sealed partial class DashboardPage
         {
             UpdateKind();
             var isAppointment=kind.SelectedIndex==(int)EventKind.Atendimento;
+            notesDraft.Select(isAppointment?selectedCard:null);
             selectCard.IsVisible=selectService.IsVisible=original is null&&isAppointment;
             clientSelection.IsVisible=selectCard.IsVisible&&selectedCard is not null;
             suggestionInfo.IsVisible=selectService.IsVisible;
@@ -180,7 +214,7 @@ public sealed partial class DashboardPage
         {
             var eventKind=(EventKind)kind.SelectedIndex;
             var value=new Appointment(eventId,title.Text??"",eventKind,(from.Date??DateTime.Today).Date+(fromTime.Time??TimeSpan.Zero),
-                (until.Date??DateTime.Today).Date+(untilTime.Time??TimeSpan.Zero),person.Text,notes.Text,Finance.ParseCents(amount.Text??"0"),eventKind==EventKind.Atendimento&&priceFrom)
+                (until.Date??DateTime.Today).Date+(untilTime.Time??TimeSpan.Zero),person.Text,notesDraft.TextToSave(),Finance.ParseCents(amount.Text??"0"),eventKind==EventKind.Atendimento&&priceFrom)
                 {ManualClientPhone=phoneField.IsVisible?phone.Text:null};value.Validate();
             if(ReferenceEquals(destination,repository)&&reviewRepository is null&&appointments.Any(x=>x.Value.Id!=value.Id&&x.Value.Start<value.End&&x.Value.End>value.Start)){
                 await DisplayAlertAsync("Já existe um evento neste horário","Escolha outro período ou ajuste o evento existente antes de salvar.","Entendi");return false;

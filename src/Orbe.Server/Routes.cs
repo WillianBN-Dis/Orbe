@@ -15,6 +15,12 @@ public sealed record ResetStaffInput(string Password);
 public static class Routes
 {
  private static void Text(string? value,int max,string label){if(string.IsNullOrWhiteSpace(value)||value.Length>max)throw new ApiError(400,$"Confira {label}.");}
+ private static object BookingResponse(ScheduleItem row)=>new
+ {
+  row.BusinessId,row.SeriesId,row.RecordedAt,row.ClientReservedAt,row.PriceFrom,row.AutoReceiptSuppressed,row.Id,
+  row.EmployeeId,row.ClientId,row.ClientCardId,row.ServiceId,row.Title,row.Kind,row.Status,row.Start,row.End,row.LegacyClient,
+  row.ExpectedCents,row.DurationMinutes,row.Version
+ };
  public static void MapOrbe(this WebApplication app)
  {
   var api=app.MapGroup("/api/v1");
@@ -167,9 +173,9 @@ public static class Routes
    if(!actor.Client)throw new ApiError(403,"Acesso para clientes.");
    return await db.Settings.IgnoreQueryFilters().Where(b=>db.Appointments.IgnoreQueryFilters().Any(a=>a.BusinessId==b.Id&&a.ClientId==actor.Id&&a.Status!="Pending")).OrderBy(b=>b.Name).Select(b=>new{b.Slug,b.Name}).ToArrayAsync();
   }).RequireAuthorization();
-  api.MapPost("/bookings",async(ReservationInput input,HttpContext c,Scheduling s)=>Results.Ok(await s.Reserve(input,c.Request.Headers["Idempotency-Key"].ToString()))).RequireAuthorization();
+  api.MapPost("/bookings",async(ReservationInput input,HttpContext c,Scheduling s)=>Results.Ok(BookingResponse(await s.Reserve(input,c.Request.Headers["Idempotency-Key"].ToString())))).RequireAuthorization();
   api.MapPost("/bookings/{id}/cancel",async(string id,[FromBody] VersionInput input,Scheduling s)=>{await s.Cancel(id,input);return Results.NoContent();}).RequireAuthorization();
-  api.MapPost("/bookings/{id}/move",async(string id,MoveInput input,Scheduling s)=>Results.Ok(await s.Move(id,input))).RequireAuthorization();
+  api.MapPost("/bookings/{id}/move",async(string id,MoveInput input,Scheduling s)=>Results.Ok(BookingResponse(await s.Move(id,input)))).RequireAuthorization();
   api.MapGet("/bookings/{id}/availability",async(string id,DateOnly from,int? days,Scheduling s)=>Results.Ok(await s.AvailabilityForBooking(id,from,days??1))).RequireAuthorization();
   team.MapGet("/appointments/{id}/deletion-preview",async(string id,Scheduling s)=>Results.Ok(await s.DeletionPreview(id)));
   team.MapDelete("/appointments/{id}",async(string id,[FromBody] AppointmentDeleteInput input,Scheduling s)=>{await s.Delete(id,input);return Results.NoContent();});

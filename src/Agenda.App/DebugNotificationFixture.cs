@@ -7,6 +7,10 @@ namespace Agenda.App;
 internal sealed class DebugNotificationFixture:HttpMessageHandler
 {
  internal static CloudApi Api()=>new("http://localhost",new DebugNotificationFixture());
+ private static readonly ClientCardDetails[] cards=[
+  new("card-qa-a","Cliente sintética A",null,null,"Observação da ficha A",false,Guid.Empty),
+  new("card-qa-b","Cliente sintética B",null,null,"Observação da ficha B",false,Guid.Empty)
+ ];
  private readonly List<CloudNotice> rows=Environment.GetEnvironmentVariable("ORBE_QA_PRICE_NOTICE")=="true"?[
  new(Guid.NewGuid(),"qa-price","Booking",DateTimeOffset.UtcNow.AddDays(2),DateTimeOffset.UtcNow,null,"Alisamento sintético","Profissional QA",PriceAdvice:true,StartingPriceCents:12500,ProfessionalName:"Profissional QA",ProfessionalPhone:"+5511900000001",TimeZoneId:"America/Sao_Paulo"),
  new(Guid.NewGuid(),"qa-no-phone","Booking",DateTimeOffset.UtcNow.AddDays(3),DateTimeOffset.UtcNow,null,"Flexível sem telefone","Profissional QA",PriceAdvice:true,StartingPriceCents:8000,ProfessionalName:"Profissional QA"),
@@ -20,6 +24,20 @@ internal sealed class DebugNotificationFixture:HttpMessageHandler
     new{id="disabled-qa",name="Serviço desativado",durationMinutes=30,priceCents=2500,priceFrom=false,enabled=false}
    })};
   var path=request.RequestUri.AbsolutePath;
+  if(path=="/api/v1/team/clients"&&request.Method==HttpMethod.Get)
+   return new HttpResponseMessage(HttpStatusCode.OK){Content=JsonContent.Create(cards.Select(card=>new{card.Id,card.Name,card.Phone}))};
+  if(path.StartsWith("/api/v1/team/clients/",StringComparison.Ordinal)&&request.Method==HttpMethod.Get)
+  {
+   var card=cards.Single(item=>path.EndsWith("/"+item.Id,StringComparison.Ordinal));
+   return new HttpResponseMessage(HttpStatusCode.OK){Content=JsonContent.Create(new ClientCardView(card,[]))};
+  }
+  if(path=="/api/v1/team/recurring"&&request.Method==HttpMethod.Post)
+  {
+   using var body=JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
+   var valid=body.RootElement.GetProperty("clientCardId").GetString()=="card-qa-b"&&
+    body.RootElement.GetProperty("notes").GetString()?.ReplaceLineEndings("\n")=="Observação da ficha B\n\nNota desta série";
+   return new HttpResponseMessage(valid?HttpStatusCode.OK:HttpStatusCode.BadRequest){Content=JsonContent.Create(new{count=4,pending=0})};
+  }
   if(path=="/api/v1/team/appointments"&&request.Method==HttpMethod.Post)
   {
    using var body=JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
@@ -28,7 +46,8 @@ internal sealed class DebugNotificationFixture:HttpMessageHandler
    var title=input.GetProperty("title").GetString();
    var correctService=title switch
    {
-    "Serviço sintético do catálogo"=>serviceId=="service-qa"&&input.GetProperty("expectedCents").GetInt64()==4550,
+    "Serviço sintético do catálogo"=>serviceId=="service-qa"&&input.GetProperty("expectedCents").GetInt64()==4550&&
+     input.GetProperty("clientCardId").GetString()=="card-qa-a"&&input.GetProperty("notes").GetString()?.ReplaceLineEndings("\n")=="Nota do atendimento\n\nObservação da ficha A\n\nComplemento A",
     "Serviço avulso sintético"=>serviceId is null,
     _=>false
    };

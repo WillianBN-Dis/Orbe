@@ -13,7 +13,8 @@ public sealed partial class DashboardPage
   if(repository?.EmployeeId is not {} employee)return NeedConnection();
   var seriesId=Guid.NewGuid();
   var title=Input("Nome do atendimento ou compromisso");
-  var notes=new Editor{Placeholder="Descrição opcional",AutoSize=EditorAutoSizeOption.TextChanges,MinimumHeightRequest=80};
+  var notes=new Editor{Placeholder="Observações do agendamento",AutoSize=EditorAutoSizeOption.TextChanges,MinimumHeightRequest=80,TextColor=Ink,PlaceholderColor=Dim,FontSize=14};
+  var notesDraft=new AppointmentNotesDraft(notes);
   var kinds=Enum.GetNames<EventKind>();
   var kind=new Picker{ItemsSource=kinds,SelectedIndex=0};
   var date=new DatePicker{Date=Selected.ToDateTime(TimeOnly.MinValue),Format="dd/MM/yyyy"};
@@ -76,6 +77,7 @@ public sealed partial class DashboardPage
   Task UseManualContact()
   {
    selectedCard=null;username.Text="";confirmedUsername=null;result.Text="";
+   notesDraft.Select(null);
    cardDetails.IsVisible=usernameLookup.IsVisible=false;
    manualContact.IsVisible=true;
    return Task.CompletedTask;
@@ -83,24 +85,26 @@ public sealed partial class DashboardPage
   cardDetails.Add(Button("Digitar dados da cliente",UseManualContact,quiet:true));
   var selectCard=Button("Selecionar ficha da cliente",()=>Navigation.PushAsync(ClientPages.List(client,employee,card=>{
    selectedCard=card;username.Text="";confirmedUsername=null;result.Text="";
-   cardLabel.Text=string.Join("\n",new[]{card.Name,card.Phone,card.Observations}.Where(value=>!string.IsNullOrWhiteSpace(value)));
+   cardLabel.Text=string.Join("\n",new[]{card.Name,card.Phone}.Where(value=>!string.IsNullOrWhiteSpace(value)));
+   notesDraft.Select(card);
    usernameLookup.IsVisible=manualContact.IsVisible=false;cardDetails.IsVisible=true;
   }),false),quiet:true);
   var lookupByUsername=Button("Vincular pelo nome de usuário",()=>{
-   selectedCard=null;cardDetails.IsVisible=manualContact.IsVisible=false;usernameLookup.IsVisible=true;
+   selectedCard=null;notesDraft.Select(null);cardDetails.IsVisible=manualContact.IsVisible=false;usernameLookup.IsVisible=true;
    return Task.CompletedTask;
   },quiet:true);
   usernameLookup.Add(Button("Digitar dados da cliente",UseManualContact,quiet:true));
   var clientFields=Stack(12,selectService,selectCard,cardDetails,manualContact,lookupByUsername,usernameLookup,Field("Valor previsto · R$",amount));
   kind.SelectedIndexChanged+=(_,_)=>{
    clientFields.IsVisible=kind.SelectedIndex==0;
+   notesDraft.Select(clientFields.IsVisible?selectedCard:null);
    periodHint.IsVisible=clientFields.IsVisible&&catalogService is not null&&end.Time is null;
   };
   return OpenForm("Agendamento fixo","Repita no mesmo horário, a cada intervalo de dias.","calendar",
    [Field("Nome",title),Field("Tipo",kind),clientFields,Rule(),Field("Primeira data",date),
     Columns(!compact,Field("Horário de início",start),Field("Horário de término",end)),periodHint,
     Columns(!compact,Field("Repetir a cada quantos dias?",frequency),Field("Número de ocorrências",count)),
-    Stack(4,Row(8,notifyUnavailable,Text("Avisar se precisar remarcar",14,Ink)),Text("Ocorrências fora da jornada ou ocupadas ficam pendentes para revisão.",12,Muted)),Field("Descrição",notes)],async()=>{
+    Stack(4,Row(8,notifyUnavailable,Text("Avisar se precisar remarcar",14,Ink)),Text("Ocorrências fora da jornada ou ocupadas ficam pendentes para revisão.",12,Muted)),Field("Observações · opcional",notes)],async()=>{
     var service=kind.SelectedIndex==0;
     if(service&&usernameLookup.IsVisible&&confirmedUsername is null)
      throw new ArgumentException("Localize e confirme a cliente antes de salvar.");
@@ -113,7 +117,7 @@ public sealed partial class DashboardPage
      clientUsername=service&&usernameLookup.IsVisible?confirmedUsername:null,clientCardId=service?selectedCard?.Id:null,
      serviceId=service?catalogService?.Id:null,legacyClient=service&&manualContact.IsVisible?person.Text:null,
      manualClientPhone=service&&manualContact.IsVisible?phone.Text:null,
-     notes=notes.Text,firstDate=DateOnly.FromDateTime(date.Date??DateTime.Today),
+     notes=notesDraft.TextToSave(),firstDate=DateOnly.FromDateTime(date.Date??DateTime.Today),
      startTime=TimeOnly.FromTimeSpan(begin),endTime=TimeOnly.FromTimeSpan(finish),
      everyDays=days,count=counts[count.SelectedIndex],notifyUnavailable=notifyUnavailable.IsChecked,
      expectedCents=service?Finance.ParseCents(amount.Text??"0"):0L

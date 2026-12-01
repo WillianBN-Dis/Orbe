@@ -75,6 +75,17 @@ public sealed partial class DashboardPage
   if(!FindViews<Entry>(editor).Any(entry=>entry.Text=="45,50")||FindViews<CheckBox>(editor).Any()||
      times[0].Time!=start.TimeOfDay||times[1].Time!=start.AddMinutes(75).TimeOfDay)
    throw new Exception("Service choice did not fill price and duration without exposing a price mode checkbox");
+  var observations=FindViews<Editor>(editor).Single();
+  observations.Text="Nota do atendimento";
+  await PickCard(editor,"Cliente sintética A");
+  if(ReadNotes(observations)!="Nota do atendimento\n\nObservação da ficha A")throw new Exception("Manual appointment notes were not filled: "+System.Text.Json.JsonSerializer.Serialize(observations.Text));
+  observations.Text=ReadNotes(observations)+"\n\nComplemento A";
+  await PickCard(editor,"Cliente sintética B");
+  if(ReadNotes(observations)!="Nota do atendimento\n\nObservação da ficha B")throw new Exception("Notes leaked when switching the card: "+System.Text.Json.JsonSerializer.Serialize(observations.Text));
+  ((IButton)FindViews<Button>(editor).Single(button=>button.Text=="Digitar dados da cliente")).Clicked();
+  if(ReadNotes(observations)!="Nota do atendimento")throw new Exception("Clearing the card did not restore manual notes.");
+  await PickCard(editor,"Cliente sintética A");
+  if(!ReadNotes(observations).EndsWith("Complemento A"))throw new Exception("Returning to a card discarded its edited notes.");
   ((IButton)FindViews<Button>(editor).Single(button=>button.Text=="Salvar agendamento")).Clicked();
   await WaitFor(()=>ReferenceEquals(Navigation.NavigationStack.Last(),this)&&!busy);
   await OpenAppointment(suggestedStart:start.AddHours(2));
@@ -90,9 +101,36 @@ public sealed partial class DashboardPage
   ((IButton)FindViews<Button>(editor).Single(button=>button.Text=="Salvar agendamento")).Clicked();
   await WaitFor(()=>ReferenceEquals(Navigation.NavigationStack.Last(),this)&&!busy);
 
+  await OpenRecurring();
+  var recurring=Navigation.NavigationStack.Last();
+  FindViews<Entry>(recurring).Single(entry=>entry.Placeholder=="Nome do atendimento ou compromisso").Text="Série sintética";
+  await PickCard(recurring,"Cliente sintética B");
+  var recurringNotes=FindViews<Editor>(recurring).Single();
+  if(ReadNotes(recurringNotes)!="Observação da ficha B")throw new Exception("Recurring appointment notes were not filled: "+System.Text.Json.JsonSerializer.Serialize(recurringNotes.Text));
+  recurringNotes.Text=ReadNotes(recurringNotes)+"\n\nNota desta série";
+  ((IButton)FindViews<Button>(recurring).Single(button=>button.Text=="Salvar agendamento")).Clicked();
+  await WaitFor(()=>ReferenceEquals(Navigation.NavigationStack.Last(),this)&&!busy);
+
+  async Task PickCard(Page form,string name)
+  {
+   var openCards=FindViews<Button>(form).Single(button=>button.Text=="Selecionar ficha da cliente");
+   await WaitFor(()=>openCards.IsEnabled);
+   ((IButton)openCards).Clicked();
+   await WaitFor(()=>Navigation.NavigationStack.Last() is CloudFormPage {Title:"Selecionar cliente"});
+   var picker=Navigation.NavigationStack.Last();
+   await WaitFor(()=>FindViews<Label>(picker).Any(label=>label.Text==name));
+   var card=FindViews<VerticalStackLayout>(picker).Single(stack=>stack.Children.OfType<Label>().Any(label=>label.Text==name));
+   var choose=FindViews<Button>(card).Single(button=>button.Text=="Selecionar");
+   await WaitFor(()=>choose.IsEnabled);
+   ((IButton)choose).Clicked();
+   await WaitFor(()=>ReferenceEquals(Navigation.NavigationStack.Last(),form)&&openCards.IsEnabled);
+  }
+
+  static string ReadNotes(Editor editor)=>editor.Text?.ReplaceLineEndings("\n")??"";
+
   static async Task WaitFor(Func<bool> check)
   {
-   for(var i=0;i<40;i++){if(check())return;await Task.Delay(50);}
+   for(var i=0;i<80;i++){if(check())return;await Task.Delay(50);}
    throw new Exception("Appointment catalog navigation did not finish");
   }
  }

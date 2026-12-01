@@ -88,7 +88,7 @@ internal static class ClientPages
    var workplace=Input("Local de trabalho",card?.Workplace);workplace.MaxLength=150;
    var notes=new Editor{Text=card?.Observations,MaxLength=2000,MinimumHeightRequest=100,TextColor=Ink};
    var archived=new Switch{IsToggled=card?.Archived??false};
-   page.Fields.Add(Stack(14,Field("Nome",name),Field("Telefone · opcional",phone),Field("Local de trabalho · opcional",workplace),Field("Observações de atendimento · opcional",notes,"Preencha apenas informações úteis para o atendimento.")));
+   page.Fields.Add(Stack(14,Field("Nome",name),Field("Telefone · opcional",phone),Field("Local de trabalho · opcional",workplace),Field("Observações · opcional",notes,"Ao selecionar esta ficha, o Orbe preenche as observações do agendamento com este texto.")));
    if(details?.AccountContact is {} contact)
     page.Fields.Add(Button("Preencher contato da conta Orbe",()=>page.Run(async()=>{
      name.Text=contact.Name;phone.Text=contact.Phone;

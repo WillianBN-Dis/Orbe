@@ -454,7 +454,8 @@ async function clientCardForm(id,saved=async()=>{}){
  const workplace=field('Local de trabalho','text',card?.workplace??'',false);
  const observations=el('textarea',{value:card?.observations??'',maxLength:2000});
  const archived=el('input',{type:'checkbox',checked:card?.archived??false});
- const fields=[name.root,phone.root,workplace.root,el('label',{class:'field'},el('span',{},'Observações de atendimento'),observations)];
+ const fields=[name.root,phone.root,workplace.root,el('label',{class:'field'},el('span',{},'Observações · opcional'),observations),
+  p('Ao selecionar esta ficha, o Orbe preenche as observações do agendamento com este texto.','caption')];
  if(details?.accountContact)fields.push(button('Preencher contato da conta Orbe',()=>{
   name.input.value=details.accountContact.name;phone.input.value=details.accountContact.phone??'';
   toast('Dados da conta preenchidos. Confira antes de salvar a ficha.');
@@ -488,19 +489,33 @@ async function manualAppointment(){
  const notes=el('textarea',{maxLength:2000});
  const details=el('div',{class:'stack','aria-live':'polite'});
  const suggestion=p('','caption');suggestion.setAttribute('aria-live','polite');
- let manualName='',fixedStart=false,customEnd=false,suggestionRequest=0;
+ let manualName='',manualNotes='',notesCard='',notesReady=false,notesRequest=0,fixedStart=false,customEnd=false,suggestionRequest=0;
+ const notesByCard=new Map();
  name.input.oninput=()=>{manualName=name.input.value;};
+ notes.oninput=()=>{notesReady=true;};
  selected.input.addEventListener('change',async()=>{
   const card=cards.find(x=>x.id===selected.input.value);
+  if(notesCard) {
+   if(notesReady)notesByCard.set(notesCard,notes.value);
+  }else manualNotes=notes.value;
+  notesCard=card?.id??'';
+  const request=++notesRequest;
+  notesReady=notesByCard.has(notesCard);
+  notes.value=notesByCard.get(notesCard)??manualNotes;
+  notes.disabled=Boolean(card&&!notesReady);
   name.input.value=card?.name??manualName;name.input.readOnly=Boolean(card);
   phone.root.hidden=Boolean(card);
   details.replaceChildren(...(card?.phone?[p(card.phone,'caption')]:[]));
-  if(!card)return;
+  if(!notes.disabled)return;
+  const current=()=>details.isConnected&&request===notesRequest;
   try{
    const result=await api('/team/clients/'+encodeURIComponent(card.id),{scope});
-   if(details.isConnected&&selected.input.value===card.id&&result.card.observations)
-    details.append(p('Observações da ficha: '+result.card.observations,'caption'));
-  }catch(error){if(details.isConnected&&selected.input.value===card.id)details.append(p(error.message,'caption'));}
+   if(current()){
+    notes.value=[manualNotes,result.card.observations].filter(value=>value?.trim()).join('\n\n');
+    notesReady=true;
+   }
+  }catch(error){if(current())details.append(p(error.message,'caption'));}
+  finally{if(current())notes.disabled=false;}
  });
  function setEnd(item){
   if(item&&start.input.value&&!customEnd)end.input.value=businessWallTime(businessDateTime(start.input.value).getTime()+item.durationMinutes*60000);
@@ -528,6 +543,8 @@ async function manualAppointment(){
  end.input.oninput=()=>{customEnd=true;suggestion.textContent='';};
  const id=crypto.randomUUID();
  modal('Novo agendamento',form([selected.root,name.root,phone.root,details,service.root,title.root,el('div',{class:'grid2'},start.root,end.root),suggestion,amount.root,p('Informe o valor recebido após o atendimento.','caption'),el('label',{class:'field'},el('span',{},'Observações deste atendimento'),notes)],'Salvar atendimento',async()=>{
+  if(notes.disabled)throw Error('Aguarde o preenchimento das observações da ficha.');
+  if(notes.value.length>2000)throw Error('Encurte as observações do agendamento para até 2.000 caracteres.');
   const from=businessDateTime(start.input.value),until=businessDateTime(end.input.value);
   if(until<=from)throw Error('Confira o período do atendimento.');
   const value=amount.input.value.trim();
