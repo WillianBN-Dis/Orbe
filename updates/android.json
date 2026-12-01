@@ -1,7 +1,7 @@
 {
-  "version": "2.1.0",
-  "build": 20107,
-  "url": "https://github.com/WillianBN-Dis/Orbe/releases/download/v2.1.0/Orbe-2.1.0.apk",
-  "sha256": "e9925d183702e6695dadfae070488939790e487ebfbcd8b6e063bed5317e4704",
-  "notes": "Fichas de clientes, serviços em agendamentos manuais e em série, nova tela Conta e ajustes nas notificações Android."
+  "version": "2.1.1",
+  "build": 20108,
+  "url": "https://github.com/WillianBN-Dis/Orbe/releases/download/v2.1.1/Orbe-2.1.1.apk",
+  "sha256": "b3c2ada2b08e555064668c6d2baa933ee6613f6d8110ffe760ce9ad98c656ba7",
+  "notes": "As observações da ficha preenchem os agendamentos manuais e fixos e podem ser ajustadas antes de salvar."
 }

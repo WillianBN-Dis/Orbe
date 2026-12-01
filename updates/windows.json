@@ -1,7 +1,7 @@
 {
-  "version": "2.1.0",
-  "build": 20107,
-  "url": "https://github.com/WillianBN-Dis/Orbe/releases/download/v2.1.0/Orbe-Setup-2.1.0.exe",
-  "sha256": "a8b07f73ca95dba81f48ac6c601224ad6c687badd5df74dfbe186b617c973473",
-  "notes": "Nova tela Conta, indicadores da agenda por período, fichas de clientes e regras de reserva por profissional."
+  "version": "2.1.1",
+  "build": 20108,
+  "url": "https://github.com/WillianBN-Dis/Orbe/releases/download/v2.1.1/Orbe-Setup-2.1.1.exe",
+  "sha256": "149ef9d5133c1acf6c8742a0c23806b3d66ef55bef4feeb7ea14f542bdc6de7f",
+  "notes": "As observações da ficha preenchem os agendamentos manuais e fixos e podem ser ajustadas antes de salvar."
 }
