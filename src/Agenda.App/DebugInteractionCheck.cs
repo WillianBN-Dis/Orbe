@@ -59,6 +59,25 @@ public sealed partial class DashboardPage
   people=[new(employeeId,"Profissional QA",true,Guid.NewGuid())];
   repository=new(client,employeeId);
   await Navigation.PushAsync(ClientPages.List(client,employeeId),false);
+  var personalClients=Navigation.NavigationStack.Last();
+  await WaitFor(()=>FindViews<Label>(personalClients).Any(label=>label.Text=="Cliente sintética A"));
+  if(FindViews<Button>(personalClients).Any(button=>button.Text=="Clientes da empresa"))
+   throw new Exception("The personal agenda offered the company directory");
+  await Navigation.PopAsync(false);
+  await Navigation.PushAsync(ClientPages.Directory(client,employeeId,canManage:false),false);
+  var readOnlyDirectory=Navigation.NavigationStack.Last();
+  await WaitFor(()=>FindViews<Label>(readOnlyDirectory).Any(label=>label.Text=="Cliente de teste 01"));
+  if(FindViews<Button>(readOnlyDirectory).Any(button=>button.Text is "Abrir ficha" or "Nova ficha"))
+   throw new Exception("The employee directory offered editing controls");
+#if WINDOWS
+  if(Window?.Handler?.PlatformView is Microsoft.UI.Xaml.Window staffWindow&&staffWindow.Content is Microsoft.UI.Xaml.FrameworkElement staffRoot)
+  {
+   await WaitFor(()=>FindViews<Entry>(readOnlyDirectory).Any(entry=>entry.Width>0));
+   await StartupCapture.Capture(staffRoot,System.IO.Path.Combine(System.IO.Path.GetTempPath(),$"orbe-company-read-only-{Environment.ProcessId}.png"));
+  }
+#endif
+  await Navigation.PopAsync(false);
+  await Navigation.PushAsync(ClientPages.List(client,employeeId,companyWorkspace:true,manageCompany:true),false);
   var clients=Navigation.NavigationStack.Last();
   await WaitFor(()=>FindViews<Label>(clients).Any(label=>label.Text=="Cliente sintética A"));
   var term=FindViews<Entry>(clients).Single();
@@ -74,7 +93,103 @@ public sealed partial class DashboardPage
    await StartupCapture.Capture(clientRoot,System.IO.Path.Combine(System.IO.Path.GetTempPath(),$"orbe-clients-{Environment.ProcessId}.png"));
   }
 #endif
+  ((IButton)company).Clicked();
+  await WaitFor(()=>Navigation.NavigationStack.Last() is CloudFormPage {Title:"Clientes da empresa"});
+  var directory=Navigation.NavigationStack.Last();
+  bool Has(string value)=>FindViews<Label>(directory).Any(label=>label.Text==value);
+  await WaitFor(()=>Has("Cliente de teste 30"));
+  var directoryTerm=FindViews<Entry>(directory).Single();
+  var directorySearch=FindViews<Button>(directory).Single(button=>button.Text=="Buscar");
+  var directoryArchive=FindViews<Microsoft.Maui.Controls.Switch>(directory).Single();
+  var createCompanyCard=FindViews<Button>(directory).Single(button=>button.Text=="Nova ficha");
+  var professionalList=FindViews<Button>(directory).Single(button=>button.Text=="Clientes do profissional");
+  var loadMore=FindViews<Button>(directory).Single(button=>button.Text=="Carregar mais");
+  var pagination=(View)loadMore.Parent;
+  if(directoryTerm.Parent?.Parent!=directorySearch.Parent||createCompanyCard.Parent!=professionalList.Parent||!Has("Final do telefone · 4801")||Has("Cliente de teste 31"))
+   throw new Exception("Company directory did not show the first page under its search");
+#if WINDOWS
+  if(Window?.Handler?.PlatformView is Microsoft.UI.Xaml.Window directoryWindow&&directoryWindow.Content is Microsoft.UI.Xaml.FrameworkElement directoryRoot)
+  {
+   await WaitFor(()=>directorySearch.Width>0&&directoryTerm.Width>0);
+   await StartupCapture.Capture(directoryRoot,System.IO.Path.Combine(System.IO.Path.GetTempPath(),$"orbe-company-directory-{Environment.ProcessId}.png"));
+  }
+#endif
+  var companyCard=FindViews<Button>(directory).First(button=>button.Text=="Abrir ficha");
+  await WaitFor(()=>companyCard.IsEnabled);
+  ((IButton)companyCard).Clicked();
+  await WaitFor(()=>Navigation.NavigationStack.Last() is CloudFormPage {Title:"Ficha da cliente"});
+  var editCompanyCard=Navigation.NavigationStack.Last();
+  await WaitFor(()=>FindViews<Entry>(editCompanyCard).Any(entry=>entry.Text=="Cliente de teste 01"));
+  FindViews<Entry>(editCompanyCard).Single(entry=>entry.Placeholder=="Telefone").Text="4888";
+  await WaitFor(()=>FindViews<Button>(editCompanyCard).Any(button=>button.Text=="Salvar ficha"&&button.IsEnabled));
+  ((IButton)FindViews<Button>(editCompanyCard).Single(button=>button.Text=="Salvar ficha")).Clicked();
+  await WaitFor(()=>ReferenceEquals(Navigation.NavigationStack.Last(),directory)&&Has("Final do telefone · 4888"));
+  await WaitFor(()=>loadMore.IsEnabled&&pagination.IsVisible);
+  ((IButton)loadMore).Clicked();
+  await WaitFor(()=>Has("Cliente de teste 32")&&!pagination.IsVisible);
+  await WaitFor(()=>directoryArchive.IsEnabled);
+  directoryArchive.IsToggled=true;
+  await WaitFor(()=>Has("Ficha arquivada de teste")&&!Has("Cliente de teste 01")&&directoryArchive.IsEnabled);
+  directoryArchive.IsToggled=false;
+  await WaitFor(()=>Has("Cliente de teste 01")&&!Has("Ficha arquivada de teste"));
+  directoryTerm.Text="4821";
+  await WaitFor(()=>directorySearch.IsEnabled);
+  ((IButton)directorySearch).Clicked();
+  await WaitFor(()=>Has("Cliente de teste 21")&&!Has("Cliente de teste 01"));
+  directoryTerm.Text="";
+  await WaitFor(()=>directorySearch.IsEnabled);
+  ((IButton)directorySearch).Clicked();
+  await WaitFor(()=>Has("Cliente de teste 01")&&createCompanyCard.IsEnabled);
+  ((IButton)createCompanyCard).Clicked();
+  await WaitFor(()=>Navigation.NavigationStack.Last() is CloudFormPage {Title:"Nova ficha"});
+  var newCompanyCard=Navigation.NavigationStack.Last();
+  await WaitFor(()=>FindViews<Picker>(newCompanyCard).Any());
+  var agenda=FindViews<Picker>(newCompanyCard).Single();
+  if(agenda.Items.Count!=2||agenda.SelectedIndex!=0)throw new Exception("Company card must offer only active agendas and default to the current one");
+#if WINDOWS
+  if(Window?.Handler?.PlatformView is Microsoft.UI.Xaml.Window cardWindow&&cardWindow.Content is Microsoft.UI.Xaml.FrameworkElement cardRoot)
+  {
+   await WaitFor(()=>agenda.Width>0);
+   await StartupCapture.Capture(cardRoot,System.IO.Path.Combine(System.IO.Path.GetTempPath(),$"orbe-company-card-{Environment.ProcessId}.png"));
+  }
+#endif
+  agenda.SelectedIndex=1;
+  FindViews<Entry>(newCompanyCard).Single(entry=>entry.Placeholder=="Nome").Text="Cadastro sintético da empresa";
+  await WaitFor(()=>FindViews<Button>(newCompanyCard).Any(button=>button.Text=="Salvar ficha"&&button.IsEnabled));
+  ((IButton)FindViews<Button>(newCompanyCard).Single(button=>button.Text=="Salvar ficha")).Clicked();
+  await WaitFor(()=>ReferenceEquals(Navigation.NavigationStack.Last(),directory)&&Has("Cadastro sintético da empresa"));
+  await WaitFor(()=>professionalList.IsEnabled);
+  ((IButton)professionalList).Clicked();
+  await WaitFor(()=>Navigation.NavigationStack.Last() is CloudFormPage {Title:"Clientes"});
+  var professionalPage=Navigation.NavigationStack.Last();
+  var companyLink=FindViews<Button>(professionalPage).Single(button=>button.Text=="Clientes da empresa");
+  await WaitFor(()=>companyLink.IsEnabled);
+  ((IButton)companyLink).Clicked();
+  await WaitFor(()=>Navigation.NavigationStack.Last() is CloudFormPage {Title:"Clientes da empresa"});
+  var back=FindViews<Button>(Navigation.NavigationStack.Last()).Single(button=>button.Text=="‹ Voltar");
+  await WaitFor(()=>back.IsEnabled);
+  ((IButton)back).Clicked();
+  await WaitFor(()=>ReferenceEquals(Navigation.NavigationStack.Last(),this));
+  await client.ConfigureZone();
+  repository.EmployeeId=null;
+  await SwitchTab("Conta");
+  var companyShortcut=FindViews<Button>(this).Single(button=>button.Text=="Clientes da empresa");
+  ((IButton)companyShortcut).Clicked();
+  await WaitFor(()=>Navigation.NavigationStack.Last() is CloudFormPage {Title:"Clientes da empresa"});
+  var directDirectory=Navigation.NavigationStack.Last();
+  var chooseProfessional=FindViews<Button>(directDirectory).Single(button=>button.Text=="Clientes do profissional");
+  await WaitFor(()=>chooseProfessional.IsEnabled&&FindViews<Label>(directDirectory).Any(label=>label.Text=="Cliente de teste 01"));
+  ((IButton)chooseProfessional).Clicked();
+  await WaitFor(()=>Navigation.NavigationStack.Last() is CloudFormPage {Title:"Clientes do profissional"});
+  var chooser=Navigation.NavigationStack.Last();
+  var chooseAgenda=FindViews<Picker>(chooser).Single();
+  await WaitFor(()=>chooseAgenda.Items.Count>0&&chooseAgenda.IsEnabled);
+  chooseAgenda.SelectedIndex=0;
+  ((IButton)FindViews<Button>(chooser).Single(button=>button.Text=="Ver fichas")).Clicked();
+  await WaitFor(()=>Navigation.NavigationStack.Last() is CloudFormPage {Title:"Clientes"});
   await Navigation.PopAsync(false);
+  repository.EmployeeId=employeeId;
+  await SwitchTab("Agenda");
   var start=Selected.ToDateTime(new TimeOnly(10,0));
   await OpenAppointment(suggestedStart:start);
   var editor=Navigation.NavigationStack.Last();

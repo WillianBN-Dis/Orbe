@@ -33,13 +33,28 @@ public static class ClientCardRoutes
    return await Match(query,q).OrderBy(x=>x.Name).ThenBy(x=>x.Id).Skip(Math.Max(0,offset??0)).Take(100)
     .Select(x=>new{x.Id,x.Name,x.Phone,x.Archived}).ToArrayAsync();
   });
-  team.MapGet("/client-directory",async(string? q,OrbeDb db)=>{
-   if(q?.Trim().Length is not >=2)throw new ApiError(400,"Digite pelo menos dois caracteres para buscar.");
-   var term=SearchPattern(q);
-   return await db.ClientCards.AsNoTracking().Where(x=>!x.Archived)
-    .Select(x=>new{x.Name,phoneEnding=x.Phone!=null&&x.Phone.Length>=4?x.Phone.Substring(x.Phone.Length-4):null})
-    .Where(x=>EF.Functions.ILike(x.Name,term)||x.phoneEnding!=null&&EF.Functions.ILike(x.phoneEnding,term))
-    .Distinct().OrderBy(x=>x.Name).ThenBy(x=>x.phoneEnding).Take(50).ToArrayAsync();
+  team.MapGet("/client-directory",async(string? q,int? offset,int? limit,bool? archived,bool? includeCards,Actor actor,OrbeDb db)=>{
+   if(!Businesses.SupportsCompanyClients(await db.Settings.AsNoTracking().SingleAsync()))
+    throw new ApiError(403,"A lista de clientes da empresa está disponível em espaços de empresa.");
+   var text=q?.Trim()??"";
+   if(text.Length==1||text.Length==0&&offset is null)throw new ApiError(400,"Digite pelo menos dois caracteres para buscar.");
+   var includeEditableCards=includeCards==true&&actor.Owner;
+   var editable=db.Employees.Where(_=>includeEditableCards);
+   var directory=from card in db.ClientCards.AsNoTracking()
+    where card.Archived==(archived??false)
+    join employee in editable on card.EmployeeId equals employee.Id into matches
+    from employee in matches.DefaultIfEmpty()
+    select new{card.Name,phoneEnding=card.Phone!=null&&card.Phone.Length>=4?card.Phone.Substring(card.Phone.Length-4):null,
+     cardId=employee==null?null:card.Id,professionalName=employee==null?null:employee.DisplayName};
+   if(text.Length>0)
+   {
+    var term=SearchPattern(text);
+    directory=directory.Where(x=>EF.Functions.ILike(x.Name,term)||x.phoneEnding!=null&&EF.Functions.ILike(x.phoneEnding,term));
+   }
+   var page=directory.Distinct().OrderBy(x=>x.Name).ThenBy(x=>x.phoneEnding).ThenBy(x=>x.cardId)
+    .Skip(Math.Max(0,offset??0)).Take(Math.Clamp(limit??50,1,50));
+   return includeEditableCards?Results.Ok(await page.ToArrayAsync()):
+    Results.Ok(await page.Select(x=>new{x.Name,x.phoneEnding}).ToArrayAsync());
   });
   team.MapGet("/clients/{id}",async(string id,Actor actor,OrbeDb db)=>{
    var card=await Accessible(db,actor,id);

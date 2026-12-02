@@ -39,8 +39,10 @@ public sealed partial class DashboardPage
   }));
   workspace.Add(AccountAction("Clientes","people",async()=>{
    if(profile.Owner&&current is null){await DisplayAlertAsync("Clientes","Selecione um profissional em Agenda em foco.","OK");return;}
-   await Navigation.PushAsync(ClientPages.List(client,current),false);
+   await Navigation.PushAsync(ClientPages.List(client,current,companyWorkspace:client.CompanyClientsAvailable,manageCompany:profile.Owner),false);
   }));
+  if(profile.Owner&&client.CompanyClientsAvailable)
+   workspace.Add(AccountAction("Clientes da empresa","people",()=>Navigation.PushAsync(ClientPages.Directory(client,current,canManage:true),false)));
   if(!profile.Owner)workspace.Add(AccountAction("Meus serviços","calendar",async()=>await Navigation.PushAsync(AccountPages.Services(client),false)));
 
   var account=Stack(18);

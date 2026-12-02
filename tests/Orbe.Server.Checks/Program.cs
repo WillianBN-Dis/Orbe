@@ -185,6 +185,36 @@ internal static class ChecksMain
   Check(directoryEntry.GetProperty("phoneEnding").GetString()=="0000"&&directoryEntry.EnumerateObject().Count()==2,
    "Busca interna retorna somente nome e final do telefone");
   var manual=await Send(staff1,HttpMethod.Post,"/api/v1/team/clients",new{employeeId=secondEmployee,name="Cliente sem conta",workplace="Local sintético"});
+  await Send(staff1,HttpMethod.Post,"/api/v1/team/clients",new{employeeId=secondEmployee,name="Cliente arquivada de teste",archived=true});
+  const string clientDirectoryPath="/api/v1/team/client-directory";
+  var firstPage=await Get(staff1,clientDirectoryPath+"?offset=0&limit=1");
+  var nextPage=await Get(staff1,clientDirectoryPath+"?offset=1&limit=1");
+  Check(firstPage.GetArrayLength()==1&&firstPage[0].GetProperty("name").GetString()=="Cliente sem conta"&&
+   nextPage.GetArrayLength()==1&&nextPage[0].GetProperty("name").GetString()=="Nome de atendimento"&&
+   nextPage[0].EnumerateObject().Count()==2&&(await Get(staff1,clientDirectoryPath+"?offset=2&limit=1")).GetArrayLength()==0,
+   "Diretório da empresa lista fichas ativas em páginas ordenadas e preserva o resumo do contato");
+  await Send(client1,HttpMethod.Get,clientDirectoryPath+"?offset=0&limit=1",expected:403);
+  await Send(staff1,HttpMethod.Get,clientDirectoryPath+"?offset=0&q=z",expected:400);
+  var secondScope=await Get(owner,clientDirectoryPath+"?offset=0");
+  Check(!secondScope.EnumerateArray().Any(row=>row.GetProperty("name").GetString()=="Nome de atendimento"),
+   "A listagem sem filtro continua isolada por empresa");
+  var archivedDirectory=await Get(staff1,clientDirectoryPath+"?offset=0&limit=1&archived=true&q=arquivada");
+  Check(archivedDirectory.GetArrayLength()==1&&archivedDirectory[0].GetProperty("name").GetString()=="Cliente arquivada de teste"&&
+   archivedDirectory[0].EnumerateObject().Count()==2&&(await Get(owner,clientDirectoryPath+"?offset=0&archived=true&q=arquivada")).GetArrayLength()==0,
+   "O filtro do diretório encontra fichas arquivadas na empresa com o mesmo resumo de contato");
+  var ownDirectoryCard=await Send(staff2,HttpMethod.Post,"/api/v1/team/clients",new{name="Homônima diretório QA",phone="11999992420"});
+  var otherDirectoryCard=await Send(owner,HttpMethod.Post,"/api/v1/team/clients",new{employeeId=e1,name="Homônima diretório QA",phone="11999992420"});
+  var cardsInCompany=clientDirectoryPath+"?q=2420&includeCards=true";
+  var ownView=await Get(staff2,cardsInCompany);
+  var ownerView=await Get(owner,cardsInCompany);
+  Check(ownView.GetArrayLength()==1&&ownView[0].EnumerateObject().Count()==2&&
+   ownerView.EnumerateArray().Select(card=>card.GetProperty("cardId").GetString()).ToHashSet().SetEquals([Id(ownDirectoryCard),Id(otherDirectoryCard)]),
+   "Somente a administração recebe fichas editáveis no diretório e distingue homônimas");
+  Check((await Get(staff2,$"/api/v1/team/clients/{Id(ownDirectoryCard)}")).GetProperty("card").GetProperty("name").GetString()=="Homônima diretório QA",
+   "A consulta do diretório não altera o acesso do profissional às próprias fichas");
+  await Send(staff2,HttpMethod.Get,$"/api/v1/team/clients/{Id(otherDirectoryCard)}",expected:403);
+  var editableArchived=await Get(staff1,clientDirectoryPath+"?offset=0&archived=true&q=arquivada&includeCards=true");
+  Check(editableArchived[0].GetProperty("cardId").ValueKind==JsonValueKind.String,"Uma ficha arquivada pode ser aberta por quem a gerencia");
   await Send(staff1,HttpMethod.Post,"/api/v1/team/appointments",new{employeeId=secondEmployee,clientCardId=Id(manual),serviceId="invalid-qa",title="Atendimento manual QA",start=At(17),end=At(17,30),expectedCents=0},400);
   var manualBooking=await Send(staff1,HttpMethod.Post,"/api/v1/team/appointments",new{employeeId=secondEmployee,clientCardId=Id(manual),serviceId=Id(secondaryService),title="Atendimento manual QA",start=At(17),end=At(17,30),expectedCents=0});
   Check(manualBooking.GetProperty("clientCardId").GetString()==Id(manual)&&manualBooking.GetProperty("clientId").ValueKind==JsonValueKind.Null&&
@@ -525,6 +555,8 @@ internal static class ChecksMain
   Check(personalTrial.GetProperty("slug").GetString()==repeated.GetProperty("slug").GetString()&&personalTrial.GetProperty("trialUntil").GetDateTimeOffset()==initialClock.AddDays(30),"Teste profissional dura 30 dias e reenvio não cria novo espaço");
   using var trialUser=await Login("trialcase@example.test");
   trialUser.DefaultRequestHeaders.Add("X-Orbe-Business",personalTrial.GetProperty("slug").GetString());
+  Check(!(await Get(trialUser,"/api/v1/public/info")).GetProperty("companyClientsAvailable").GetBoolean(),"A agenda individual oferece apenas as fichas do profissional");
+  await Send(trialUser,HttpMethod.Get,clientDirectoryPath+"?offset=0&includeCards=true",expected:403);
   var access=await Get(trialUser,"/api/v1/team/access");
   Check(access.GetProperty("agendaLimit").GetInt32()==1&&!access.GetProperty("expired").GetBoolean(),"O teste profissional libera uma agenda ativa");
   await Send(trialUser,HttpMethod.Post,"/api/v1/owner/employees",new{userName="extra.qa",email="extra.qa@example.test",fullName="Agenda 2",password=Password},409);
@@ -557,6 +589,7 @@ internal static class ChecksMain
   var businessTrial=await Send(trialBuyer,HttpMethod.Post,"/api/v1/trials",new{plan="business",companyName="Studio Trial"});
   trialUser.DefaultRequestHeaders.Remove("X-Orbe-Business");
   trialUser.DefaultRequestHeaders.Add("X-Orbe-Business",businessTrial.GetProperty("slug").GetString());
+  Check((await Get(trialUser,"/api/v1/public/info")).GetProperty("companyClientsAvailable").GetBoolean(),"A área de empresa oferece o diretório mesmo com uma única agenda");
   var businessAccess=await Get(trialUser,"/api/v1/team/access");
   var companyProfile=await Get(trialUser,"/api/v1/auth/me");
   Check(businessAccess.GetProperty("agendaLimit").GetInt32()==5&&(await Get(trialUser,"/api/v1/team/employees")).EnumerateArray().All(x=>!x.GetProperty("enabled").GetBoolean())&&

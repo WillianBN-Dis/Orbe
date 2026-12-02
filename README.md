@@ -4,6 +4,12 @@
 
 <p align="center"><img src="assets/orbe-icon.png" width="128" alt="Ícone Orbe" /></p>
 
+## Ajuste 2.1.1.1202
+
+O administrador tem acesso direto à lista Clientes da empresa na tela Conta. A lista permite criar, abrir, editar e arquivar fichas. Os profissionais consultam a lista da empresa e gerenciam as fichas da própria agenda. O espaço individual oferece somente a lista profissional.
+
+[Instalador Windows e APK Android](https://github.com/WillianBN-Dis/Orbe/releases/tag/v2.1.1.1202) · [Validação do ajuste](docs/VALIDACAO-2.1.1.1202.md)
+
 ## Ajuste 2.1.1.1201
 
 Na tela Clientes, o botão Buscar fica ao lado do campo de pesquisa. O filtro de fichas arquivadas atualiza os resultados ao ser acionado, as ações ficam lado a lado e as fichas ocupam menos espaço. A seleção de fichas nos agendamentos também usa a busca compacta.
@@ -53,7 +59,7 @@ A versão 2 centraliza contas, agenda e financeiro na Discloud e funciona com o 
 
 - [Site do Orbe](https://agendaorbe.com.br) · [Administração](https://agendaorbe.com.br/equipe)
 - [Versões e downloads](https://github.com/WillianBN-Dis/Orbe/releases)
-- Ajuste 2.1.1.1201 · [Windows](https://github.com/WillianBN-Dis/Orbe/releases/download/v2.1.1.1201/Orbe-Setup-2.1.1.1201.exe) · [Android](https://github.com/WillianBN-Dis/Orbe/releases/download/v2.1.1.1201/Orbe-2.1.1.1201.apk). Código interno Android 20109. A administração global configura o endereço compartilhado do servidor em Conta.
+- Ajuste 2.1.1.1202 · [Windows](https://github.com/WillianBN-Dis/Orbe/releases/download/v2.1.1.1202/Orbe-Setup-2.1.1.1202.exe) · [Android](https://github.com/WillianBN-Dis/Orbe/releases/download/v2.1.1.1202/Orbe-2.1.1.1202.apk). Código interno Android 20110. A administração global configura o endereço compartilhado do servidor em Conta.
 - [Primeiros passos](docs/PRIMEIROS-PASSOS.md) · [Operação e backups](deploy/discloud/README.md)
 - A opção **Atualizar aplicativo** aponta para o canal oficial. [Como atualizar e publicar ajustes](docs/ATUALIZACOES-ANDROID.md).
 

@@ -8,7 +8,7 @@ public sealed class CloudException(string message,HttpStatusCode? status=null):E
 public sealed record CloudProfile(string Id,string FullName,string Email,string? Phone,DateOnly? BirthDate,bool EmailConfirmed,string[] Roles,string? EmployeeId)
 {public bool Owner=>Roles.Contains("Owner");public bool Team=>Owner||Roles.Contains("Staff");}
 public sealed record CloudSession(string AccessToken,DateTimeOffset ExpiresAt,CloudProfile Profile);
-public sealed record CloudInfo(string Name,bool PublicBookingOpen,string TimeZoneId,int CancellationHours,bool EmailReady);
+public sealed record CloudInfo(string Name,bool PublicBookingOpen,string TimeZoneId,int CancellationHours,bool EmailReady,bool CompanyClientsAvailable=false);
 public sealed record CloudWorkspaceAccess(DateTimeOffset? TrialUntil,bool Paid,DateTimeOffset? PaidUntil,DateTimeOffset? RenewalGraceUntil,bool Expired,bool Complimentary,bool ComplimentaryActive);
 public sealed record CloudEmployee(string Id,string DisplayName,bool Enabled,Guid Version){public string Caption=>DisplayName+(Enabled?"":" · inativo");}
 public sealed record CloudItem(string Id,string? EmployeeId,string? ClientId,string? ServiceId,string Title,string Kind,string Status,DateTimeOffset Start,DateTimeOffset End,string? LegacyClient,string? ClientName,string? Notes,long ExpectedCents,int DurationMinutes,Guid Version,bool PriceFrom=false,string? ClientCardId=null,string? ManualClientPhone=null);
@@ -30,6 +30,7 @@ public sealed class CloudApi:IDisposable
  public string? AccessToken {get;set;}
  public string? Business {get;set;}
  public TimeZoneInfo BusinessZone {get;set;}=TimeZoneInfo.FindSystemTimeZoneById("America/Sao_Paulo");
+ public bool CompanyClientsAvailable {get;private set;}
  public CloudApi(string url,HttpMessageHandler? handler=null)
  {
   if(!Uri.TryCreate(url.Trim().TrimEnd('/')+"/",UriKind.Absolute,out var uri)||uri.AbsolutePath!="/"||uri.Query.Length>0||uri.Fragment.Length>0||uri.UserInfo.Length>0||!(uri.Scheme=="https"||uri.Scheme=="http"&&(uri.IsLoopback||uri.Host=="localhost")))throw new ArgumentException("Informe o endereço HTTPS do servidor Orbe, sem caminhos ou credenciais. HTTP é permitido somente em localhost para testes.");
@@ -68,7 +69,12 @@ public sealed class CloudApi:IDisposable
  public Task Delete(string path,object body)=>Send<JsonElement>(HttpMethod.Delete,path,body);
  public Task<CloudSession> Login(string login,string password)=>Post<CloudSession>("auth/token",new{login,password});
  public Task<CloudProfile> Me()=>Get<CloudProfile>("auth/me");
- public async Task ConfigureZone(){BusinessZone=TimeZoneInfo.FindSystemTimeZoneById((await Get<CloudInfo>("public/info")).TimeZoneId);}
+ public async Task ConfigureZone()
+ {
+  var info=await Get<CloudInfo>("public/info");
+  BusinessZone=TimeZoneInfo.FindSystemTimeZoneById(info.TimeZoneId);
+  CompanyClientsAvailable=info.CompanyClientsAvailable;
+ }
  public DateTime Local(DateTimeOffset instant)=>TimeZoneInfo.ConvertTime(instant,BusinessZone).DateTime;
  public DateTimeOffset Instant(DateTime local)
  {local=DateTime.SpecifyKind(local,DateTimeKind.Unspecified);if(BusinessZone.IsInvalidTime(local)||BusinessZone.IsAmbiguousTime(local))throw new ArgumentException("O horário é inválido ou ambíguo no fuso do estabelecimento.");return new(TimeZoneInfo.ConvertTimeToUtc(local,BusinessZone));}

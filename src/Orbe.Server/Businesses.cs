@@ -12,6 +12,9 @@ public sealed record MembershipInput(string Username,bool Administrator=false);
 
 public static class Businesses
 {
+ internal static bool SupportsCompanyClients(BusinessSettings space)=>space.TrialPlan=="business"||
+  space.TrialPlan!="professional"&&space.ComplimentaryOwnerId is null&&!space.IndependentListing;
+
  internal static void RequirePlatform(Actor actor)
  {
   if(!actor.User.HasClaim("orbe:platform-owner","true"))throw new ApiError(403,"Acesso exclusivo da administração do Orbe.");

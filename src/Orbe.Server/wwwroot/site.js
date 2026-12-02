@@ -436,6 +436,7 @@ async function clientsPanel(host){
   if(!cards.length)results.append(el('div',{class:'empty'},'Nenhuma ficha encontrada.'));
  }
  host.append(form([filter.root,el('label',{class:'check'},archived,'Mostrar arquivadas')],'Buscar',refresh),button('Nova ficha',()=>clientCardForm(null,refresh),'primary'),results);
+ if(info?.companyClientsAvailable){
   const directory=el('details',{class:'card stack'},el('summary',{},'Buscar clientes da empresa'));
   const term=field('Nome ou final do telefone','search');term.input.minLength=2;term.input.maxLength=150;
   const matches=el('div',{class:'stack','aria-live':'polite'});
@@ -444,6 +445,7 @@ async function clientsPanel(host){
    matches.replaceChildren(...(rows.length?rows.map(item=>p(item.name+(item.phoneEnding?' · telefone final '+item.phoneEnding:''))):[p('Nenhuma cliente encontrada.')]));
   }),matches);
   host.append(directory);
+ }
  await refresh();
 }
 async function clientCardForm(id,saved=async()=>{}){
