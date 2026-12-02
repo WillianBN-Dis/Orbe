@@ -1,7 +1,7 @@
 {
   "version": "2.1.1",
-  "build": 20109,
-  "url": "https://github.com/WillianBN-Dis/Orbe/releases/download/v2.1.1.1201/Orbe-Setup-2.1.1.1201.exe",
-  "sha256": "369694eb99aef4b2aacfca85fc83be56eded91e8ef3ecd86f4efe19637ac5a1f",
-  "notes": "Na tela Clientes, a busca fica ao lado do campo e as fichas ocupam menos espaço."
+  "build": 20110,
+  "url": "https://github.com/WillianBN-Dis/Orbe/releases/download/v2.1.1.1202/Orbe-Setup-2.1.1.1202.exe",
+  "sha256": "4a85ac9405b1b69b91d00123840801b34bd2acc6485f64ceb45b982d75efaa60",
+  "notes": "Clientes da empresa com atalho em Conta, edição para administradores e consulta para profissionais."
 }

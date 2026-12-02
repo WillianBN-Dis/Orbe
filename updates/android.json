@@ -1,7 +1,7 @@
 {
   "version": "2.1.1",
-  "build": 20109,
-  "url": "https://github.com/WillianBN-Dis/Orbe/releases/download/v2.1.1.1201/Orbe-2.1.1.1201.apk",
-  "sha256": "8d7336f189923027ee8939eee67514f4da46233183f9a13864a4f10c2c03e14d",
-  "notes": "Na tela Clientes, a busca fica ao lado do campo e as fichas ocupam menos espaço."
+  "build": 20110,
+  "url": "https://github.com/WillianBN-Dis/Orbe/releases/download/v2.1.1.1202/Orbe-2.1.1.1202.apk",
+  "sha256": "69f1a0e729e0834d67841abbd0d1c7354131cf4facb4f20e0f6c7a49913f5ae8",
+  "notes": "Clientes da empresa com atalho em Conta, edição para administradores e consulta para profissionais."
 }
