@@ -16,8 +16,8 @@ internal static class ClientPages
  {
   var page=new CloudFormPage(api,select is null?"Clientes":"Selecionar cliente");
   page.ReloadOnReturn=true;
-  var term=Input("Buscar nome ou telefone");
-  var archived=new Switch();
+  var term=Input("Ex.: nome da cliente");term.MaxLength=150;
+  var archived=new Switch{MinimumHeightRequest=44,OnColor=Violet};
   var list=Stack(10);
   var scope=employeeId is null?"":"&employeeId="+Uri.EscapeDataString(employeeId);
   async Task Refresh()
@@ -26,7 +26,10 @@ internal static class ClientPages
    list.Children.Clear();
    foreach(var item in items)
    {
-    list.Add(Card(Stack(8,Text(item.Name,17,Ink,true),Text(item.Phone??"",14,Muted),Button(select is null?"Abrir ficha":"Selecionar",async()=>{
+    var contact=Stack(4,Text(item.Name,16,Ink,true));
+    contact.VerticalOptions=LayoutOptions.Center;
+    if(!string.IsNullOrWhiteSpace(item.Phone))contact.Add(Text(item.Phone,13,Muted));
+    var action=Button(select is null?"Abrir ficha":"Selecionar",async()=>{
      if(select is null)
       await page.Navigation.PushAsync(Edit(api,employeeId,item.Id),false);
      else await page.Run(async()=>{
@@ -34,24 +37,51 @@ internal static class ClientPages
       select(record.Card);
       await page.Navigation.PopAsync(false);
      });
-    }))));
+    });
+    action.Padding=new Thickness(12,10);
+    list.Add(Card(Between(contact,action),14));
    }
    if(items.Length==0)list.Add(Text("Nenhuma ficha encontrada.",14,Muted));
   }
-  page.Load=async()=>{
-   page.Fields.Children.Clear();
-   page.Fields.Add(Field("Nome ou telefone",term));
-   if(select is null)
-   {
-    page.Fields.Add(Field("Mostrar fichas arquivadas",archived));
-    page.Fields.Add(Button("Nova ficha",async()=>await page.Navigation.PushAsync(Edit(api,employeeId,null),false)));
-    page.Fields.Add(Button("Buscar clientes da empresa",async()=>await page.Navigation.PushAsync(Directory(api),false),quiet:true));
-   }
-   page.Fields.Add(Button("Buscar",()=>page.Run(Refresh),primary:true));
-   page.Fields.Add(list);
-   await Refresh();
-  };
+  var search=Stack(8,SearchField(term,"Nome ou telefone",()=>page.Run(Refresh)));
+  if(select is null)
+  {
+   const string archiveLabel="Mostrar fichas arquivadas";
+   var caption=Text(archiveLabel,13,Muted);
+   caption.VerticalOptions=LayoutOptions.Center;
+   SemanticProperties.SetDescription(archived,archiveLabel);
+   archived.Toggled+=async(_,_)=>await page.Run(Refresh);
+   search.Add(Between(caption,archived));
+  }
+  page.Fields.Spacing=14;
+  page.Fields.Add(Card(search,14));
+  if(select is null)
+  {
+   var newCard=Button("Nova ficha",async()=>await page.Navigation.PushAsync(Edit(api,employeeId,null),false));
+   var company=Button("Clientes da empresa",async()=>await page.Navigation.PushAsync(Directory(api),false));
+   newCard.HorizontalOptions=company.HorizontalOptions=LayoutOptions.Fill;
+   newCard.Padding=company.Padding=new Thickness(8,10);
+   var actions=Columns(true,newCard,company,gap:8);
+   actions.HorizontalOptions=LayoutOptions.Start;
+   page.Fields.SizeChanged+=(_,_)=>actions.WidthRequest=Math.Clamp(page.Fields.Width,0,450);
+   page.Fields.Add(actions);
+  }
+  page.Fields.Add(list);
+  page.Load=Refresh;
   return page;
+ }
+
+ private static View SearchField(Entry term,string label,Func<Task> find)
+ {
+  var button=Button("Buscar",Search,primary:true);
+  button.Padding=new Thickness(14,10);
+  button.VerticalOptions=LayoutOptions.Fill;
+  term.ReturnType=ReturnType.Search;
+  term.Completed+=async(_,_)=>await Search();
+  SemanticProperties.SetDescription(term,label);
+  return Stack(6,Text(label,12,Muted,true),Between(Card(term,8,CanvasColor,Line,10),button));
+
+  async Task Search(){term.Unfocus();await find();}
  }
 
  private static Page Directory(CloudApi api)
@@ -59,8 +89,8 @@ internal static class ClientPages
   var page=new CloudFormPage(api,"Clientes da empresa");
   var term=Input("Digite pelo menos dois caracteres");term.MaxLength=150;
   var list=Stack(10);
-  page.Fields.Add(Field("Nome ou final do telefone",term));
-  page.Fields.Add(Button("Buscar na empresa",()=>page.Run(async()=>{
+  page.Fields.Spacing=14;
+  page.Fields.Add(Card(SearchField(term,"Nome ou final do telefone",()=>page.Run(async()=>{
    var text=term.Text?.Trim()??"";
    if(text.Length<2)throw new ArgumentException("Digite pelo menos dois caracteres para buscar.");
    var rows=await api.Get<ClientDirectoryEntry[]>("team/client-directory?q="+Uri.EscapeDataString(text));
@@ -72,7 +102,7 @@ internal static class ClientPages
     list.Add(Card(content));
    }
    if(rows.Length==0)list.Add(Text("Nenhuma cliente encontrada.",14,Muted));
-  }),primary:true));
+  })),14));
   page.Fields.Add(list);
   return page;
  }

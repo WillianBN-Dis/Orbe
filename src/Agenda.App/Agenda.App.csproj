@@ -9,7 +9,7 @@
     <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable>
     <ApplicationTitle>Orbe</ApplicationTitle>
     <ApplicationId>br.com.agendafinanceira.app</ApplicationId>
-    <ApplicationDisplayVersion>2.1.1</ApplicationDisplayVersion><ApplicationVersion>20108</ApplicationVersion>
+    <ApplicationDisplayVersion>2.1.1</ApplicationDisplayVersion><ApplicationVersion>20109</ApplicationVersion>
     <WindowsPackageType>None</WindowsPackageType>
     <SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'android'">21.0</SupportedOSPlatformVersion>
     <SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'">10.0.17763.0</SupportedOSPlatformVersion>

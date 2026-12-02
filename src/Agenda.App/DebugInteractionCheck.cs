@@ -58,6 +58,23 @@ public sealed partial class DashboardPage
   const string employeeId="calendar-service-qa";
   people=[new(employeeId,"Profissional QA",true,Guid.NewGuid())];
   repository=new(client,employeeId);
+  await Navigation.PushAsync(ClientPages.List(client,employeeId),false);
+  var clients=Navigation.NavigationStack.Last();
+  await WaitFor(()=>FindViews<Label>(clients).Any(label=>label.Text=="Cliente sintética A"));
+  var term=FindViews<Entry>(clients).Single();
+  var search=FindViews<Button>(clients).Single(button=>button.Text=="Buscar");
+  var newCard=FindViews<Button>(clients).Single(button=>button.Text=="Nova ficha");
+  var company=FindViews<Button>(clients).Single(button=>button.Text=="Clientes da empresa");
+  if(term.Parent?.Parent!=search.Parent||term.ReturnType!=ReturnType.Search||newCard.Parent!=company.Parent)
+   throw new Exception("Client search or management actions are detached from their controls");
+#if WINDOWS
+  if(Window?.Handler?.PlatformView is Microsoft.UI.Xaml.Window clientWindow&&clientWindow.Content is Microsoft.UI.Xaml.FrameworkElement clientRoot)
+  {
+   await WaitFor(()=>search.Width>0&&term.Width>0);
+   await StartupCapture.Capture(clientRoot,System.IO.Path.Combine(System.IO.Path.GetTempPath(),$"orbe-clients-{Environment.ProcessId}.png"));
+  }
+#endif
+  await Navigation.PopAsync(false);
   var start=Selected.ToDateTime(new TimeOnly(10,0));
   await OpenAppointment(suggestedStart:start);
   var editor=Navigation.NavigationStack.Last();
@@ -119,7 +136,8 @@ public sealed partial class DashboardPage
    await WaitFor(()=>Navigation.NavigationStack.Last() is CloudFormPage {Title:"Selecionar cliente"});
    var picker=Navigation.NavigationStack.Last();
    await WaitFor(()=>FindViews<Label>(picker).Any(label=>label.Text==name));
-   var card=FindViews<VerticalStackLayout>(picker).Single(stack=>stack.Children.OfType<Label>().Any(label=>label.Text==name));
+   var card=FindViews<Border>(picker).Single(border=>border.Content is Grid row&&
+    row.Children.OfType<VerticalStackLayout>().Any(stack=>stack.Children.OfType<Label>().Any(label=>label.Text==name)));
    var choose=FindViews<Button>(card).Single(button=>button.Text=="Selecionar");
    await WaitFor(()=>choose.IsEnabled);
    ((IButton)choose).Clicked();
