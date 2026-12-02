@@ -1,7 +1,7 @@
 {
   "version": "2.1.1",
-  "build": 20108,
-  "url": "https://github.com/WillianBN-Dis/Orbe/releases/download/v2.1.1/Orbe-2.1.1.apk",
-  "sha256": "b3c2ada2b08e555064668c6d2baa933ee6613f6d8110ffe760ce9ad98c656ba7",
-  "notes": "As observações da ficha preenchem os agendamentos manuais e fixos e podem ser ajustadas antes de salvar."
+  "build": 20109,
+  "url": "https://github.com/WillianBN-Dis/Orbe/releases/download/v2.1.1.1201/Orbe-2.1.1.1201.apk",
+  "sha256": "8d7336f189923027ee8939eee67514f4da46233183f9a13864a4f10c2c03e14d",
+  "notes": "Na tela Clientes, a busca fica ao lado do campo e as fichas ocupam menos espaço."
 }
